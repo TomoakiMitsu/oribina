@@ -441,7 +441,9 @@ function applyManualPositionChange(partial, recordUndo = false) {
   const track = getSelectedTrack();
   if (!track) return;
 
-  if (recordUndo) {
+  const isRecordMode = state.padMode === 'record';
+
+  if (recordUndo && (isRecordMode || !track.trajectory.hasTrajectory())) {
     track.trajectory.pushUndoSnapshot();
   }
 
@@ -451,10 +453,12 @@ function applyManualPositionChange(partial, recordUndo = false) {
     distance: partial.distance ?? track.currentPos.distance,
   };
 
-  const trackTime = engine.getTrackTime(track);
-  if (engine.isPlaying || track.trajectory.hasTrajectory()) {
+  if (isRecordMode) {
+    // 記録モード時のみ現在時刻の軌跡として記録
+    const trackTime = engine.getTrackTime(track);
     track.trajectory.upsertPoint(trackTime, nextPos, 0.12);
-  } else {
+  } else if (!track.trajectory.hasTrajectory()) {
+    // 視聴モード時は軌跡を記録せず、固定位置のみ更新
     track.trajectory.setBasePosition(nextPos);
   }
 
@@ -496,7 +500,7 @@ let sliderUndoCaptured = false;
 function bindPositionSlider(sliderEl, key) {
   sliderEl.addEventListener('pointerdown', () => {
     const track = getSelectedTrack();
-    if (track) {
+    if (track && (state.padMode === 'record' || !track.trajectory.hasTrajectory())) {
       track.trajectory.pushUndoSnapshot();
       sliderUndoCaptured = true;
     }
