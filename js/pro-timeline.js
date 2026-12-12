@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime, drawTrackShape } from './trajectory.js?v=18';
+import { formatTime, drawTrackShape } from './trajectory.js?v=19';
 
 const RULER_H = 28;
 const AUDIO_H = 54; // 上段：音声波形クリップ

@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=18';
-import { PlacementPadView } from './placement-view.js?v=18';
-import { SpaceView } from './space-view.js?v=18';
-import { ProTimelineView } from './pro-timeline.js?v=18';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=18';
+import { SpatialAudioEngine } from './audio-engine.js?v=19';
+import { PlacementPadView } from './placement-view.js?v=19';
+import { SpaceView } from './space-view.js?v=19';
+import { ProTimelineView } from './pro-timeline.js?v=19';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=19';
 
 const engine = new SpatialAudioEngine();
 
@@ -1276,20 +1276,40 @@ requestAnimationFrame(() => {
   requestAnimationFrame(animationLoop);
 });
 
-// 初期サンプル音源（シャイニングスター / 音楽：魔王魂）を自動読み込み
-(async function loadDefaultSample() {
+// 初期サンプル音声（COEIROINK:リリンちゃん ＋ シャイニングスター / 魔王魂）を自動読み込み
+(async function loadDefaultSamples() {
   try {
-    const track = await engine.addAudioFromUrl(
-      'assets/maou_14_shining_star.mp3',
-      'シャイニングスター',
-      'maou_14_shining_star.mp3'
+    const voiceTrack = await engine.addAudioFromUrl(
+      'assets/coeiroink_ririn_whisper_sample.wav',
+      'ささやきサンプル（リリンちゃん）',
+      'coeiroink_ririn_whisper_sample.wav',
+      { loop: true }
     );
+    // ささやき声が立体的に聴きやすい距離（正面 0.65m）へ初期配置
+    voiceTrack.trajectory.setBasePosition({ azimuth: 0, elevation: 0, distance: 0.65 });
+    engine.applyTrackPosition(voiceTrack, voiceTrack.trajectory.getPositionAt(0));
     if (!state.selectedTrackId) {
-      state.selectedTrackId = track.id;
+      state.selectedTrackId = voiceTrack.id;
     }
     refreshAllUI();
   } catch (_) {
-    // 取得に失敗しても手動で音声追加できるよう通常表示へ復帰
+    refreshAllUI();
+  }
+
+  try {
+    const musicTrack = await engine.addAudioFromUrl(
+      'assets/maou_14_shining_star.mp3',
+      'シャイニングスター',
+      'maou_14_shining_star.mp3',
+      { loop: true }
+    );
+    // 初期状態ではささやきサンプルが明瞭に聴こえるよう音楽サンプルは消音で待機
+    engine.setTrackMuted(musicTrack, true);
+    if (!state.selectedTrackId) {
+      state.selectedTrackId = musicTrack.id;
+    }
+    refreshAllUI();
+  } catch (_) {
     refreshAllUI();
   }
 })();
