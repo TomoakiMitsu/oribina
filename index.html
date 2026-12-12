@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=7">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <div class="app-shell">
@@ -315,18 +315,12 @@
         <div class="pro-workspace">
           <!-- 上段：左（空間ステージ） ＋ 右（インスペクター） -->
           <div class="pro-upper">
-            <!-- 左：空間配置ステージ（2D / 3D天蓋） -->
+            <!-- 左：空間配置ステージ（2D / 3D天蓋・最大半径 50cm〜10m 可変） -->
             <div class="pro-stage-pane">
               <div class="pro-pane-header">
                 <div class="pro-pane-title-group">
                   <span class="pro-pane-title">空間モニター</span>
-                  <div class="pad-mode-toggle" role="group" aria-label="Proパッド操作モード">
-                    <button id="btn-pro-listen" class="pad-mode-btn active" type="button" aria-pressed="true">視聴</button>
-                    <button id="btn-pro-record" class="pad-mode-btn" type="button" aria-pressed="false">
-                      <span class="rec-dot" aria-hidden="true"></span>
-                      <span>記録</span>
-                    </button>
-                  </div>
+                  <span class="pro-orbit-hint">3Dは右ドラッグで視点回転</span>
                 </div>
                 <div class="pad-mode-toggle" role="group" aria-label="Proパッド表示形式">
                   <button id="btn-pro-2d" class="pad-mode-btn active" type="button" aria-pressed="true">2D</button>
@@ -336,6 +330,21 @@
 
               <div class="pro-pad-wrap">
                 <canvas id="pro-pad-canvas" class="pad-canvas" aria-label="Pro編集用空間配置パッド"></canvas>
+              </div>
+
+              <div class="pro-scale-bar">
+                <label class="pro-scale-label" for="pro-scale-slider">最大半径</label>
+                <input
+                  id="pro-scale-slider"
+                  class="range-input pro-scale-slider"
+                  type="range"
+                  min="0.5"
+                  max="10.0"
+                  step="0.1"
+                  value="2.0"
+                  aria-label="空間モニター最大半径（50cm〜10m）"
+                >
+                <span id="pro-scale-val" class="pro-scale-val">2.0m</span>
               </div>
 
               <div class="pro-coord-footer">
@@ -541,6 +550,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=7"></script>
+  <script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

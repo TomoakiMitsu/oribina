@@ -679,13 +679,19 @@ export class SpaceView {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // 各音源の軌跡と現在位置
+    // 各音源の軌跡と現在位置（通常2.0m基準、遠くに配置された音源があれば自動スケール）
+    const mapMaxDist = tracks.reduce(
+      (m, tr) => Math.max(m, tr.currentPos.distance),
+      2.0
+    );
+    const mapSpan = Math.max(0.1, mapMaxDist - MIN_DISTANCE);
+
     for (const track of tracks) {
       const pts = track.trajectory.points;
       if (pts.length >= 2) {
         ctx.beginPath();
         pts.forEach((p, idx) => {
-          const r = (0.1 + clamp((p.distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1) * 0.9) * R;
+          const r = (0.1 + clamp((p.distance - MIN_DISTANCE) / mapSpan, 0, 1) * 0.9) * R;
           const rad = p.azimuth * DEG_TO_RAD;
           const px = cx + Math.sin(rad) * r;
           const py = cy - Math.cos(rad) * r;
@@ -699,7 +705,7 @@ export class SpaceView {
       }
 
       const pos = track.currentPos;
-      const r = (0.1 + clamp((pos.distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1) * 0.9) * R;
+      const r = (0.1 + clamp((pos.distance - MIN_DISTANCE) / mapSpan, 0, 1) * 0.9) * R;
       const rad = pos.azimuth * DEG_TO_RAD;
       const px = cx + Math.sin(rad) * r;
       const py = cy - Math.cos(rad) * r;

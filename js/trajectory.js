@@ -8,7 +8,8 @@ export const DEG_TO_RAD = Math.PI / 180;
 export const RAD_TO_DEG = 180 / Math.PI;
 
 export const MIN_DISTANCE = 0.2;
-export const MAX_DISTANCE = 2.0;
+export const DEFAULT_MAX_DISTANCE = 2.0;
+export const MAX_DISTANCE = 10.0;
 export const MIN_ELEVATION = -90;
 export const MAX_ELEVATION = 90;
 

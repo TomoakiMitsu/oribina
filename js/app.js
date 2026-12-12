@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=7';
-import { PlacementPadView } from './placement-view.js?v=7';
-import { SpaceView } from './space-view.js?v=7';
-import { ProTimelineView } from './pro-timeline.js?v=7';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=7';
+import { SpatialAudioEngine } from './audio-engine.js?v=8';
+import { PlacementPadView } from './placement-view.js?v=8';
+import { SpaceView } from './space-view.js?v=8';
+import { ProTimelineView } from './pro-timeline.js?v=8';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=8';
 
 const engine = new SpatialAudioEngine();
 
@@ -101,10 +101,10 @@ const dom = {
 
   // Pro編集モード DOM
   proPadCanvas: document.getElementById('pro-pad-canvas'),
-  btnProListen: document.getElementById('btn-pro-listen'),
-  btnProRecord: document.getElementById('btn-pro-record'),
   btnPro2d: document.getElementById('btn-pro-2d'),
   btnPro3d: document.getElementById('btn-pro-3d'),
+  proScaleSlider: document.getElementById('pro-scale-slider'),
+  proScaleVal: document.getElementById('pro-scale-val'),
   proReadoutAz: document.getElementById('pro-readout-az'),
   proReadoutEl: document.getElementById('pro-readout-el'),
   proReadoutDist: document.getElementById('pro-readout-dist'),
@@ -184,15 +184,15 @@ const spaceView = new SpaceView(dom.spaceCanvas, {
 });
 
 const proPadView = new PlacementPadView(dom.proPadCanvas, {
+  isProMode: true,
+  maxDistance: 2.0,
   getTracks: () => engine.tracks,
   getSelectedTrack: () => getSelectedTrack(),
   isPlaying: () => engine.isPlaying,
-  getPadMode: () => state.padMode,
   getTrackTime: (track) => engine.getTrackTime(track),
   onSelectTrack: (trackId) => selectTrack(trackId),
-  onDragStateChange: (dragging, recording) => {
+  onDragStateChange: (dragging) => {
     state.isPadDragging = dragging;
-    dom.recBadge.classList.toggle('hidden', !recording);
     if (!dragging) {
       updateTrajectoryControls();
       renderTrackList();
@@ -295,11 +295,6 @@ function setPadMode(nextPadMode) {
   dom.btnPadListen.setAttribute('aria-pressed', String(!isRecord));
   dom.btnPadRecord.classList.toggle('active', isRecord);
   dom.btnPadRecord.setAttribute('aria-pressed', String(isRecord));
-
-  dom.btnProListen.classList.toggle('active', !isRecord);
-  dom.btnProListen.setAttribute('aria-pressed', String(!isRecord));
-  dom.btnProRecord.classList.toggle('active', isRecord);
-  dom.btnProRecord.setAttribute('aria-pressed', String(isRecord));
   updatePadHint();
 }
 
@@ -326,10 +321,21 @@ dom.btnPadListen.addEventListener('click', () => setPadMode('listen'));
 dom.btnPadRecord.addEventListener('click', () => setPadMode('record'));
 dom.btnPad2d.addEventListener('click', () => setPadView('2d'));
 dom.btnPad3d.addEventListener('click', () => setPadView('3d'));
-dom.btnProListen.addEventListener('click', () => setPadMode('listen'));
-dom.btnProRecord.addEventListener('click', () => setPadMode('record'));
 dom.btnPro2d.addEventListener('click', () => setPadView('2d'));
 dom.btnPro3d.addEventListener('click', () => setPadView('3d'));
+
+// Pro編集の空間モニター最大半径（50cm 〜 10m）拡大縮小バー
+dom.proScaleSlider.addEventListener('input', () => {
+  const val = parseFloat(dom.proScaleSlider.value);
+  if (!Number.isFinite(val)) return;
+  proPadView.setMaxDistance(val);
+  dom.proScaleVal.textContent = val < 1 ? `${Math.round(val * 100)}cm` : `${val.toFixed(1)}m`;
+  dom.proSliderDist.max = String(val);
+  const track = getSelectedTrack();
+  if (track) {
+    dom.proSliderDist.value = String(Math.min(val, Number(track.currentPos.distance.toFixed(2))));
+  }
+});
 
 // ==================== 音声ファイル選択・読み込み ====================
 // ユーザータップ時点で AudioContext を生成・resume しておき、デコード時の suspend 状態を回避する
@@ -635,9 +641,11 @@ function applyManualPositionChange(partial, recordUndo = false) {
   const track = getSelectedTrack();
   if (!track) return;
 
+  const isPro = state.mode === 'pro';
   const isRecordMode = state.padMode === 'record';
+  const shouldWriteKeyframe = isPro ? track.trajectory.hasTrajectory() : isRecordMode;
 
-  if (recordUndo && (isRecordMode || !track.trajectory.hasTrajectory())) {
+  if (recordUndo && (shouldWriteKeyframe || !track.trajectory.hasTrajectory())) {
     track.trajectory.pushUndoSnapshot();
   }
 
@@ -647,12 +655,10 @@ function applyManualPositionChange(partial, recordUndo = false) {
     distance: partial.distance ?? track.currentPos.distance,
   };
 
-  if (isRecordMode) {
-    // 記録モード時のみ現在時刻の軌跡として記録
+  if (shouldWriteKeyframe) {
     const trackTime = engine.getTrackTime(track);
     track.trajectory.upsertPoint(trackTime, nextPos, 0.12);
   } else if (!track.trajectory.hasTrajectory()) {
-    // 視聴モード時は軌跡を記録せず、固定位置のみ更新
     track.trajectory.setBasePosition(nextPos);
   }
 

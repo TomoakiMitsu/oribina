@@ -10,7 +10,7 @@ import {
   DEG_TO_RAD,
   RAD_TO_DEG,
   MIN_DISTANCE,
-  MAX_DISTANCE,
+  DEFAULT_MAX_DISTANCE,
   clamp,
   wrapAngle,
 } from './trajectory.js';
@@ -30,6 +30,15 @@ export class PlacementPadView {
     this.callbacks = callbacks;
 
     this.viewMode = '2d'; // '2d' | '3d'
+    this.maxDistance = callbacks.maxDistance ?? DEFAULT_MAX_DISTANCE;
+    this.isProMode = Boolean(callbacks.isProMode);
+
+    // 3D天蓋カメラ視点（右ドラッグで回転可能）
+    this.camYaw = 0; // 度
+    this.camTilt = 34; // 度 (10 〜 82)
+    this.isOrbiting = false;
+    this.orbitLastX = 0;
+    this.orbitLastY = 0;
 
     this.width = 300;
     this.height = 300;
@@ -57,6 +66,15 @@ export class PlacementPadView {
     this.viewMode = mode === '3d' ? '3d' : '2d';
   }
 
+  setMaxDistance(distMeters) {
+    this.maxDistance = clamp(distMeters, 0.5, 10.0);
+  }
+
+  reset3DCamera() {
+    this.camYaw = 0;
+    this.camTilt = 34;
+  }
+
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -74,7 +92,8 @@ export class PlacementPadView {
 
   // ==================== 2D 座標変換 ====================
   polarToCanvas(azimuthDeg, distance) {
-    const normR = clamp((distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1);
+    const span = Math.max(0.1, this.maxDistance - MIN_DISTANCE);
+    const normR = clamp((distance - MIN_DISTANCE) / span, 0, 1);
     const r = (0.08 + normR * 0.92) * this.radius;
     const rad = azimuthDeg * DEG_TO_RAD;
     return {
@@ -90,7 +109,7 @@ export class PlacementPadView {
     const azimuth = wrapAngle(Math.atan2(dx, -dy) * RAD_TO_DEG);
     const rawRatio = clamp(distPx / this.radius, 0.08, 1);
     const normR = clamp((rawRatio - 0.08) / 0.92, 0, 1);
-    const distance = MIN_DISTANCE + normR * (MAX_DISTANCE - MIN_DISTANCE);
+    const distance = MIN_DISTANCE + normR * (this.maxDistance - MIN_DISTANCE);
     return {
       azimuth: Math.round(azimuth * 10) / 10,
       distance: Math.round(distance * 100) / 100,
@@ -100,27 +119,40 @@ export class PlacementPadView {
   // ==================== 3D 天蓋 座標変換 ====================
   get3DGeometry() {
     const scale = this.radius * 1.1;
-    const baseCy = this.cy + this.radius * 0.34;
+    const baseCy = this.cy + this.radius * 0.32;
     return { cx: this.cx, baseCy, scale };
   }
 
   /**
    * 球面座標 (azimuth, elevation, distance) → 3D天蓋上の2Dスクリーン座標
+   * 右ドラッグで変更した camYaw / camTilt を反映する
    */
   project3D(azimuthDeg, elevationDeg, distance) {
     const { cx, baseCy, scale } = this.get3DGeometry();
-    const normR = 0.14 + clamp((distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1) * 0.86;
+    const span = Math.max(0.1, this.maxDistance - MIN_DISTANCE);
+    const normR = 0.14 + clamp((distance - MIN_DISTANCE) / span, 0, 1) * 0.86;
     const az = azimuthDeg * DEG_TO_RAD;
     const el = elevationDeg * DEG_TO_RAD;
 
     const cosEl = Math.cos(el);
-    const x = normR * cosEl * Math.sin(az);
-    const y = normR * Math.sin(el);
-    const z = -normR * cosEl * Math.cos(az); // 正面(-Z), 背面(+Z)
+    const x0 = normR * cosEl * Math.sin(az);
+    const y0 = normR * Math.sin(el);
+    const z0 = -normR * cosEl * Math.cos(az); // 正面(-Z), 背面(+Z)
+
+    // カメラ水平回転 (-camYaw)
+    const yawRad = this.camYaw * DEG_TO_RAD;
+    const cosY = Math.cos(yawRad);
+    const sinY = Math.sin(yawRad);
+    const x = x0 * cosY + z0 * sinY;
+    const z = -x0 * sinY + z0 * cosY;
+
+    const tiltRad = this.camTilt * DEG_TO_RAD;
+    const sinT = Math.sin(tiltRad);
+    const cosT = Math.cos(tiltRad);
 
     const sx = cx + x * scale;
-    const sy = baseCy + z * SIN_TILT * scale - y * COS_TILT * scale;
-    const depth = z * COS_TILT + y * SIN_TILT;
+    const sy = baseCy + z * sinT * scale - y0 * cosT * scale;
+    const depth = z * cosT + y0 * sinT;
     return { x: sx, y: sy, depth };
   }
 
@@ -202,7 +234,27 @@ export class PlacementPadView {
   }
 
   bindEvents() {
+    // 3D天蓋で右クリックドラッグを使えるようコンテキストメニューを抑止
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.viewMode === '3d') {
+        e.preventDefault();
+      }
+    });
+
     this.canvas.addEventListener('pointerdown', (e) => {
+      // 3D天蓋モードでの右クリックドラッグ → 視点（カメラ）回転
+      if (this.viewMode === '3d' && e.button === 2) {
+        e.preventDefault();
+        this.canvas.setPointerCapture(e.pointerId);
+        this.activePointerId = e.pointerId;
+        this.isOrbiting = true;
+        this.orbitLastX = e.clientX;
+        this.orbitLastY = e.clientY;
+        return;
+      }
+
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+
       const selectedTrack = this.callbacks.getSelectedTrack();
       const tracks = this.callbacks.getTracks();
       if (tracks.length === 0) return;
@@ -230,10 +282,10 @@ export class PlacementPadView {
 
       const isPlaying = this.callbacks.isPlaying();
       const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
-      this.isRecording = padMode === 'record' && isPlaying;
+      this.isRecording = !this.isProMode && padMode === 'record' && isPlaying;
       this.lastRecordTime = null;
 
-      if (padMode === 'record' || !selectedTrack.trajectory.hasTrajectory()) {
+      if (this.isProMode || padMode === 'record' || !selectedTrack.trajectory.hasTrajectory()) {
         selectedTrack.trajectory.pushUndoSnapshot();
       }
 
@@ -242,7 +294,20 @@ export class PlacementPadView {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.isDragging || e.pointerId !== this.activePointerId) return;
+      if (e.pointerId !== this.activePointerId) return;
+
+      if (this.isOrbiting) {
+        e.preventDefault();
+        const dx = e.clientX - this.orbitLastX;
+        const dy = e.clientY - this.orbitLastY;
+        this.orbitLastX = e.clientX;
+        this.orbitLastY = e.clientY;
+        this.camYaw = wrapAngle(this.camYaw - dx * 0.45);
+        this.camTilt = clamp(this.camTilt + dy * 0.35, 10, 82);
+        return;
+      }
+
+      if (!this.isDragging) return;
       const selectedTrack = this.callbacks.getSelectedTrack();
       if (!selectedTrack) return;
 
@@ -252,7 +317,13 @@ export class PlacementPadView {
     });
 
     const endDrag = (e) => {
-      if (!this.isDragging || (e && e.pointerId !== this.activePointerId)) return;
+      if (e && e.pointerId !== this.activePointerId) return;
+      if (this.isOrbiting) {
+        this.isOrbiting = false;
+        this.activePointerId = null;
+        return;
+      }
+      if (!this.isDragging) return;
       this.isDragging = false;
       this.isRecording = false;
       this.activePointerId = null;
@@ -286,7 +357,15 @@ export class PlacementPadView {
     const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
     const trackTime = this.callbacks.getTrackTime(track);
 
-    if (padMode === 'record') {
+    if (this.isProMode) {
+      // Pro編集モード：視聴・記録の区別なく、軌跡がある場合は現在時刻を更新、なければ固定位置を更新
+      this.isRecording = false;
+      if (track.trajectory.hasTrajectory()) {
+        track.trajectory.upsertPoint(trackTime, newPos, 0.12);
+      } else {
+        track.trajectory.setBasePosition(newPos);
+      }
+    } else if (padMode === 'record') {
       if (isPlaying) {
         this.isRecording = true;
         if (this.lastRecordTime !== null && trackTime < this.lastRecordTime - 0.5) {
@@ -362,23 +441,28 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 距離リング（0.5m, 1.0m, 1.5m, 2.0m）
-    const distanceRings = [0.5, 1.0, 1.5, 2.0];
+    // 距離リング（maxDistance に応じて4分割）
+    const maxD = this.maxDistance;
+    const distanceRings = [maxD * 0.25, maxD * 0.5, maxD * 0.75, maxD];
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = '10px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
 
-    for (const d of distanceRings) {
+    for (let idx = 0; idx < distanceRings.length; idx++) {
+      const d = distanceRings[idx];
+      if (d < MIN_DISTANCE) continue;
       const pt = this.polarToCanvas(0, d);
       const r = cy - pt.y;
+      const isOuter = idx === distanceRings.length - 1;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = d === 2.0 ? `rgba(${ink}, 0.2)` : `rgba(${ink}, 0.08)`;
+      ctx.strokeStyle = isOuter ? `rgba(${ink}, 0.2)` : `rgba(${ink}, 0.08)`;
       ctx.lineWidth = 1;
       ctx.stroke();
 
       ctx.fillStyle = `rgba(${ink}, 0.38)`;
-      ctx.fillText(`${d}m`, cx + 4, cy - r + 10);
+      const label = d >= 1 ? `${Number(d.toFixed(1))}m` : `${Math.round(d * 100)}cm`;
+      ctx.fillText(label, cx + 4, cy - r + 10);
     }
 
     // 方位ガイド線
@@ -411,9 +495,9 @@ export class PlacementPadView {
     ctx.textAlign = 'right';
     ctx.fillText('左 -90°', Math.max(46, cx - R - 8), cy);
 
-    // 記録リング
+    // 記録リング（Pro編集モードでは非表示）
     const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
-    if (this.isRecording) {
+    if (!this.isProMode && this.isRecording) {
       ctx.beginPath();
       ctx.arc(cx, cy, R + 3, 0, Math.PI * 2);
       ctx.strokeStyle = dark ? 'rgba(217, 91, 102, 0.85)' : 'rgba(201, 65, 77, 0.85)';
@@ -421,7 +505,7 @@ export class PlacementPadView {
       ctx.setLineDash([5, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if (padMode === 'record') {
+    } else if (!this.isProMode && padMode === 'record') {
       ctx.beginPath();
       ctx.arc(cx, cy, R + 2, 0, Math.PI * 2);
       ctx.strokeStyle = dark ? 'rgba(217, 91, 102, 0.34)' : 'rgba(201, 65, 77, 0.38)';
@@ -460,32 +544,34 @@ export class PlacementPadView {
     const ink = dark ? '255, 255, 255' : '20, 21, 24';
     const teal = dark ? '#3CA69B' : '#1E8A7E';
     const { cx, baseCy, scale } = this.get3DGeometry();
+    const maxD = this.maxDistance;
+    const sinT = Math.sin(this.camTilt * DEG_TO_RAD);
 
     // 1. 底面（水平面 0°）の淡い塗り
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(cx, baseCy, scale, scale * SIN_TILT, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, baseCy, scale, scale * sinT, 0, 0, Math.PI * 2);
     ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(20, 21, 24, 0.03)';
     ctx.fill();
     ctx.restore();
 
-    // 2. 底面の距離リング（1.0m, 2.0m）
-    for (const d of [1.0, 2.0]) {
+    // 2. 底面の距離リング（50%, 100%）
+    for (const d of [maxD * 0.5, maxD]) {
       ctx.beginPath();
       for (let az = -180; az <= 180; az += 5) {
         const p = this.project3D(az, 0, d);
         if (az === -180) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
-      ctx.strokeStyle = d === 2.0 ? `rgba(${ink}, 0.24)` : `rgba(${ink}, 0.1)`;
-      ctx.lineWidth = d === 2.0 ? 1.2 : 0.9;
+      ctx.strokeStyle = d === maxD ? `rgba(${ink}, 0.24)` : `rgba(${ink}, 0.1)`;
+      ctx.lineWidth = d === maxD ? 1.2 : 0.9;
       ctx.stroke();
     }
 
     // 3. 底面の方位十字線（正面-背面、左-右）
     for (const [a1, a2] of [[0, 180], [-90, 90]]) {
-      const p1 = this.project3D(a1, 0, MAX_DISTANCE);
-      const p2 = this.project3D(a2, 0, MAX_DISTANCE);
+      const p1 = this.project3D(a1, 0, maxD);
+      const p2 = this.project3D(a2, 0, maxD);
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p2.x, p2.y);
@@ -500,7 +586,7 @@ export class PlacementPadView {
     for (const el of [30, 60]) {
       ctx.beginPath();
       for (let az = -180; az <= 180; az += 6) {
-        const p = this.project3D(az, el, MAX_DISTANCE);
+        const p = this.project3D(az, el, maxD);
         if (az === -180) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
@@ -509,13 +595,13 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 5. 天蓋ドームの経線アーチ（0°, ±45°, ±90°, ±135°, 180° を仰角 0°〜+90° へ結ぶ）
+    // 5. 天蓋ドームの経線アーチ
     for (let az = -180; az < 180; az += 45) {
       const isFront = az === 0;
       const isCardinal = az % 90 === 0;
       ctx.beginPath();
       for (let el = 0; el <= 90; el += 5) {
-        const p = this.project3D(az, el, MAX_DISTANCE);
+        const p = this.project3D(az, el, maxD);
         if (el === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
@@ -532,13 +618,13 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 6. ドーム外郭アーチ（左右のシルエット輪郭＋記録モード時の赤枠）
+    // 6. 記録モード時の赤枠（Pro編集モードでは非表示）
     const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
-    if (padMode === 'record' || this.isRecording) {
+    if (!this.isProMode && (padMode === 'record' || this.isRecording)) {
       ctx.save();
       ctx.beginPath();
       for (let az = -180; az <= 180; az += 6) {
-        const p = this.project3D(az, 0, MAX_DISTANCE);
+        const p = this.project3D(az, 0, maxD);
         if (az === -180) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       }
@@ -555,26 +641,25 @@ export class PlacementPadView {
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
     ctx.textBaseline = 'middle';
 
-    const pTop = this.project3D(0, 90, MAX_DISTANCE);
+    const pTop = this.project3D(0, 90, maxD);
     ctx.textAlign = 'center';
     ctx.fillStyle = `rgba(${ink}, 0.52)`;
     ctx.fillText('天頂 +90°', pTop.x, Math.max(12, pTop.y - 12));
 
-    const pFront = this.project3D(0, 0, MAX_DISTANCE);
+    const pFront = this.project3D(0, 0, maxD);
     ctx.fillStyle = teal;
     ctx.fillText('正面 0°', pFront.x, pFront.y - 10);
 
-    const pBack = this.project3D(180, 0, MAX_DISTANCE);
+    const pBack = this.project3D(180, 0, maxD);
     ctx.fillStyle = `rgba(${ink}, 0.56)`;
     ctx.fillText('背面 180°', pBack.x, Math.min(this.height - 10, pBack.y + 14));
 
-    const pRight = this.project3D(90, 0, MAX_DISTANCE);
-    ctx.textAlign = 'left';
-    ctx.fillText('右', Math.min(this.width - 18, pRight.x + 6), pRight.y);
+    const pRight = this.project3D(90, 0, maxD);
+    ctx.textAlign = 'center';
+    ctx.fillText('右', clamp(pRight.x, 16, this.width - 16), pRight.y);
 
-    const pLeft = this.project3D(-90, 0, MAX_DISTANCE);
-    ctx.textAlign = 'right';
-    ctx.fillText('左', Math.max(18, pLeft.x - 6), pLeft.y);
+    const pLeft = this.project3D(-90, 0, maxD);
+    ctx.fillText('左', clamp(pLeft.x, 16, this.width - 16), pLeft.y);
 
     // 8. 中心リスナーアイコン（底面中心）
     this.drawListenerIcon(ctx, cx, baseCy);

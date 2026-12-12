@@ -1330,15 +1330,50 @@ label:focus-visible {
   color: var(--text-1);
 }
 
+.pro-orbit-hint {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 .pro-pad-wrap {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
-  max-width: 340px;
+  max-width: 310px;
   aspect-ratio: 1 / 1;
   margin: auto;
-  padding: 6px;
+  padding: 4px;
   position: relative;
+}
+
+.pro-scale-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.pro-scale-label {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.pro-scale-slider {
+  flex: 1 1 auto;
+  height: 22px;
+}
+
+.pro-scale-val {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-align: right;
 }
 
 .pro-coord-footer {
