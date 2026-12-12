@@ -14,7 +14,7 @@ import {
   clamp,
   wrapAngle,
   drawTrackShape,
-} from './trajectory.js?v=14';
+} from './trajectory.js?v=15';
 
 const TILT_RAD = 34 * DEG_TO_RAD;
 const SIN_TILT = Math.sin(TILT_RAD);
@@ -268,45 +268,68 @@ export class PlacementPadView {
 
       if (e.button !== 0 && e.pointerType === 'mouse') return;
 
-      const selectedTrack = this.callbacks.getSelectedTrack();
+      let targetTrack = this.callbacks.getSelectedTrack();
       const tracks = this.callbacks.getTracks();
       if (tracks.length === 0) return;
 
       const { x, y } = this.getPointerCoords(e);
 
-      // 非選択トラックのアイコンを直接タップした場合はそのトラックを選択
-      if (tracks.length > 1) {
-        for (const t of tracks) {
-          if (selectedTrack && t.id === selectedTrack.id) continue;
-          const pt = this.getTrackScreenPoint(t);
-          if (Math.hypot(x - pt.x, y - pt.y) <= 22) {
-            this.callbacks.onSelectTrack(t.id);
-            return;
-          }
+      // いずれかの発音体アイコンを直接掴んだ場合は、その発音体を選択して即座にドラッグ開始
+      let hitTrack = null;
+      let hitDist = 24;
+      for (const t of tracks) {
+        const pt = this.getTrackScreenPoint(t);
+        const d = Math.hypot(x - pt.x, y - pt.y);
+        if (d <= hitDist) {
+          hitDist = d;
+          hitTrack = t;
+        }
+      }
+      if (hitTrack) {
+        targetTrack = hitTrack;
+        if (!this.callbacks.getSelectedTrack() || this.callbacks.getSelectedTrack().id !== hitTrack.id) {
+          this.callbacks.onSelectTrack(hitTrack.id);
         }
       }
 
-      if (!selectedTrack) return;
+      if (!targetTrack) return;
 
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
       this.activePointerId = e.pointerId;
       this.isDragging = true;
+      this.canvas.style.cursor = 'grabbing';
 
       const isPlaying = this.callbacks.isPlaying();
       const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
       this.isRecording = !this.isProMode && padMode === 'record' && isPlaying;
       this.lastRecordTime = null;
 
-      if (this.isProMode || padMode === 'record' || !selectedTrack.trajectory.hasTrajectory()) {
-        selectedTrack.trajectory.pushUndoSnapshot();
+      if (this.isProMode || padMode === 'record' || !targetTrack.trajectory.hasTrajectory()) {
+        targetTrack.trajectory.pushUndoSnapshot();
       }
 
-      this.applyDragFromCanvas(selectedTrack, x, y);
+      this.applyDragFromCanvas(targetTrack, x, y);
       this.callbacks.onDragStateChange(true, this.isRecording);
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
+      // 非ドラッグ時：発音体アイコンにホバーすると grab カーソルを表示
+      if (!this.isDragging && !this.isOrbiting) {
+        const { x, y } = this.getPointerCoords(e);
+        const tracks = this.callbacks.getTracks();
+        let hoveringNode = false;
+        for (const t of tracks) {
+          const pt = this.getTrackScreenPoint(t);
+          if (Math.hypot(x - pt.x, y - pt.y) <= 22) {
+            hoveringNode = true;
+            break;
+          }
+        }
+        this.canvas.style.cursor = hoveringNode ? 'grab' : 'crosshair';
+        return;
+      }
+
       if (e.pointerId !== this.activePointerId) return;
 
       if (this.isOrbiting) {
@@ -331,6 +354,7 @@ export class PlacementPadView {
 
     const endDrag = (e) => {
       if (e && e.pointerId !== this.activePointerId) return;
+      this.canvas.style.cursor = 'crosshair';
       if (this.isOrbiting) {
         this.isOrbiting = false;
         this.activePointerId = null;

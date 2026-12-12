@@ -15,7 +15,7 @@ import {
   wrapAngle,
   sphericalToCartesian,
   drawTrackShape,
-} from './trajectory.js?v=14';
+} from './trajectory.js?v=15';
 
 const FOV_DEG = 78;
 
@@ -80,8 +80,9 @@ export class SpaceView {
     this.zeroPitch = 0;
     this.sensorTimeoutId = null;
 
-    // スワイプ操作関連
+    // スワイプ＆発音体ドラッグ操作関連
     this.isSwiping = false;
+    this.draggingTrack = null;
     this.swipePointerId = null;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
@@ -207,19 +208,120 @@ export class SpaceView {
     this.callbacks.onViewChange(this.viewYaw, this.viewPitch);
   }
 
+  /**
+   * 画面座標 (sx, sy) の逆投影で世界空間の (azimuth, elevation) を算出
+   */
+  screenToSpherical(sx, sy) {
+    const focal = (Math.min(this.width, this.height) * 0.5) / Math.tan((FOV_DEG * 0.5) * DEG_TO_RAD);
+    // カメラ空間の視線ベクトル (cx, cy, -1)
+    let cx = (sx - this.width * 0.5) / focal;
+    let cy = (this.height * 0.5 - sy) / focal;
+    let cz = -1;
+    const len = Math.hypot(cx, cy, cz);
+    cx /= len;
+    cy /= len;
+    cz /= len;
+
+    // 1. X軸回りに +pitch 回転
+    const pitch = this.viewPitch * DEG_TO_RAD;
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+    const x1 = cx;
+    const y1 = cy * cosP - cz * sinP;
+    const z1 = cy * sinP + cz * cosP;
+
+    // 2. Y軸回りに +yaw 回転
+    const yaw = this.viewYaw * DEG_TO_RAD;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const wx = x1 * cosY - z1 * sinY;
+    const wy = y1;
+    const wz = x1 * sinY + z1 * cosY;
+
+    const azimuth = wrapAngle(Math.atan2(wx, -wz) * RAD_TO_DEG);
+    const elevation = clamp(Math.asin(clamp(wy, -1, 1)) * RAD_TO_DEG, -89, 89);
+    return {
+      azimuth: Math.round(azimuth * 10) / 10,
+      elevation: Math.round(elevation * 10) / 10,
+    };
+  }
+
+  hitTestTrack(sx, sy) {
+    if (!this.callbacks.getTracks) return null;
+    const tracks = this.callbacks.getTracks();
+    let best = null;
+    let bestDist = 28;
+    for (const track of tracks) {
+      const pos = track.currentPos;
+      const unit = sphericalToCartesian(pos.azimuth, pos.elevation, 5.5);
+      const proj = this.projectPoint(unit.x, unit.y, unit.z);
+      if (!proj.visible) continue;
+      const d = Math.hypot(sx - proj.sx, sy - proj.sy);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = track;
+      }
+    }
+    return best;
+  }
+
   bindSwipeEvents() {
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
-      this.isSwiping = true;
       this.swipePointerId = e.pointerId;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      // 発音体（音源アイコン）を直接掴んだ場合は、その発音体の位置をドラッグ＆ドロップで移動
+      const hit = this.hitTestTrack(sx, sy);
+      if (hit && this.callbacks.onTrackDragMove) {
+        this.draggingTrack = hit;
+        this.isSwiping = false;
+        this.canvas.style.cursor = 'grabbing';
+        if (this.callbacks.onTrackDragStart) {
+          this.callbacks.onTrackDragStart(hit);
+        }
+        const sph = this.screenToSpherical(sx, sy);
+        this.callbacks.onTrackDragMove(hit, {
+          azimuth: sph.azimuth,
+          elevation: sph.elevation,
+          distance: hit.currentPos.distance,
+        });
+        return;
+      }
+
+      this.draggingTrack = null;
+      this.isSwiping = true;
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.isSwiping || e.pointerId !== this.swipePointerId) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (!this.isSwiping && !this.draggingTrack) {
+        this.canvas.style.cursor = this.hitTestTrack(sx, sy) ? 'grab' : 'default';
+        return;
+      }
+
+      if (e.pointerId !== this.swipePointerId) return;
       e.preventDefault();
+
+      if (this.draggingTrack && this.callbacks.onTrackDragMove) {
+        const sph = this.screenToSpherical(sx, sy);
+        this.callbacks.onTrackDragMove(this.draggingTrack, {
+          azimuth: sph.azimuth,
+          elevation: sph.elevation,
+          distance: this.draggingTrack.currentPos.distance,
+        });
+        return;
+      }
+
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
@@ -227,7 +329,6 @@ export class SpaceView {
 
       const sensitivity = 0.28;
       if (this.sensorActive && this.sensorHasData) {
-        // センサー有効中のスワイプはオフセットを調整
         this.zeroYaw = wrapAngle(this.zeroYaw + dx * sensitivity);
         this.zeroPitch = clamp(this.zeroPitch - dy * sensitivity, -85, 85);
         this.viewYaw = wrapAngle(this.lastRawYaw - this.zeroYaw);
@@ -240,7 +341,17 @@ export class SpaceView {
     });
 
     const endSwipe = (e) => {
-      if (!this.isSwiping || (e && e.pointerId !== this.swipePointerId)) return;
+      if (e && e.pointerId !== this.swipePointerId) return;
+      if (this.draggingTrack) {
+        this.draggingTrack = null;
+        this.swipePointerId = null;
+        this.canvas.style.cursor = 'default';
+        if (this.callbacks.onTrackDragEnd) {
+          this.callbacks.onTrackDragEnd();
+        }
+        return;
+      }
+      if (!this.isSwiping) return;
       this.isSwiping = false;
       this.swipePointerId = null;
     };

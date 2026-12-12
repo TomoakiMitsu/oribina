@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=14';
-import { PlacementPadView } from './placement-view.js?v=14';
-import { SpaceView } from './space-view.js?v=14';
-import { ProTimelineView } from './pro-timeline.js?v=14';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=14';
+import { SpatialAudioEngine } from './audio-engine.js?v=15';
+import { PlacementPadView } from './placement-view.js?v=15';
+import { SpaceView } from './space-view.js?v=15';
+import { ProTimelineView } from './pro-timeline.js?v=15';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=15';
 
 const engine = new SpatialAudioEngine();
 
@@ -195,6 +195,26 @@ const placementView = new PlacementPadView(dom.placementCanvas, {
 });
 
 const spaceView = new SpaceView(dom.spaceCanvas, {
+  getTracks: () => engine.tracks,
+  onTrackDragStart: (track) => {
+    pushEditHistory();
+    state.isPadDragging = true;
+    selectTrack(track.id);
+  },
+  onTrackDragMove: (track, pos) => {
+    if (track.trajectory.hasTrajectory()) {
+      track.trajectory.upsertPoint(engine.getTrackTime(track), pos, 0.12);
+    } else {
+      track.trajectory.setBasePosition(pos);
+    }
+    engine.applyTrackPosition(track, pos);
+    syncPositionInputs(pos);
+  },
+  onTrackDragEnd: () => {
+    state.isPadDragging = false;
+    updateTrajectoryControls();
+    renderTrackList();
+  },
   onViewChange: (yaw, pitch) => {
     engine.setListenerOrientation(yaw, pitch);
     dom.spaceYaw.textContent = `${Math.round(yaw)}°`;
