@@ -15,7 +15,7 @@ import {
   TRACK_COLORS,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=10';
+} from './trajectory.js?v=11';
 
 let trackIdCounter = 1;
 
@@ -438,6 +438,8 @@ export class SpatialAudioEngine {
       name: baseName,
       fileName,
       duration: audioBuffer.duration,
+      trimStart: 0,
+      trimEnd: audioBuffer.duration,
       startTime: 0,
       audioBuffer,
       volume: 1.0,
@@ -495,36 +497,45 @@ export class SpatialAudioEngine {
     }
   }
 
+  /**
+   * クリップの実効再生長（トリミング反映）
+   */
+  getClipDuration(track) {
+    const tStart = Math.max(0, track.trimStart || 0);
+    const tEnd = Math.min(track.duration, track.trimEnd ?? track.duration);
+    return Math.max(0.05, tEnd - tStart);
+  }
+
   startTrackSource(track, globalTime) {
     this.stopTrackSource(track);
     if (!this.ctx || !track.audioBuffer) return;
 
-    const duration = track.duration;
-    if (duration <= 0) return;
+    const trimStart = Math.max(0, track.trimStart || 0);
+    const trimEnd = Math.min(track.duration, track.trimEnd ?? track.duration);
+    const clipDur = Math.max(0.05, trimEnd - trimStart);
 
     const startTime = Math.max(0, track.startTime || 0);
     const localTime = globalTime - startTime;
 
     let when = this.ctx.currentTime;
-    let offset = 0;
+    let offsetInClip = 0;
 
     if (localTime < 0) {
-      // タイムライン上でまだ開始時刻前：遅延スケジュール再生
       when = this.ctx.currentTime + (-localTime);
-      offset = 0;
+      offsetInClip = 0;
     } else if (track.loop) {
-      offset = ((localTime % duration) + duration) % duration;
-    } else if (localTime >= duration) {
+      offsetInClip = ((localTime % clipDur) + clipDur) % clipDur;
+    } else if (localTime >= clipDur) {
       return;
     } else {
-      offset = localTime;
+      offsetInClip = localTime;
     }
 
     const source = this.ctx.createBufferSource();
     source.buffer = track.audioBuffer;
     source.loop = track.loop;
-    source.loopStart = 0;
-    source.loopEnd = duration;
+    source.loopStart = trimStart;
+    source.loopEnd = trimEnd;
     source.connect(track.gainNode);
 
     source.onended = () => {
@@ -534,7 +545,13 @@ export class SpatialAudioEngine {
     };
 
     try {
-      source.start(when, offset);
+      const startOffset = trimStart + offsetInClip;
+      if (track.loop) {
+        source.start(when, startOffset);
+      } else {
+        const remaining = Math.max(0.001, clipDur - offsetInClip);
+        source.start(when, startOffset, remaining);
+      }
       track.sourceNode = source;
     } catch (_) {
       track.sourceNode = null;
@@ -595,7 +612,7 @@ export class SpatialAudioEngine {
   getTotalDuration() {
     if (this.tracks.length === 0) return 0;
     return this.tracks.reduce(
-      (max, t) => Math.max(max, (t.startTime || 0) + t.duration),
+      (max, t) => Math.max(max, (t.startTime || 0) + this.getClipDuration(t)),
       0
     );
   }
@@ -605,6 +622,289 @@ export class SpatialAudioEngine {
     if (this.isPlaying) {
       this.startTrackSource(track, this.getCurrentTime());
     }
+  }
+
+  /**
+   * トラックのトリミング範囲を更新する（カット編集）
+   */
+  setTrackTrim(track, nextTrimStart, nextTrimEnd, nextStartTime = track.startTime) {
+    const minLen = 0.1;
+    const tStart = clamp(nextTrimStart, 0, Math.max(0, track.duration - minLen));
+    const tEnd = clamp(nextTrimEnd, tStart + minLen, track.duration);
+    track.trimStart = Math.round(tStart * 1000) / 1000;
+    track.trimEnd = Math.round(tEnd * 1000) / 1000;
+    track.startTime = Math.max(0, Math.round((nextStartTime || 0) * 1000) / 1000);
+    if (this.isPlaying) {
+      this.startTrackSource(track, this.getCurrentTime());
+    }
+  }
+
+  /**
+   * 指定したタイムライン時刻でトラックを前半・後半に分割する（カット編集）
+   * @returns {object|null} 新しく作られた後半トラック
+   */
+  splitTrackAt(track, globalTimeSec) {
+    if (!track || !this.ctx || !track.audioBuffer) return null;
+    const startTime = track.startTime || 0;
+    const clipDur = this.getClipDuration(track);
+    const localSplit = globalTimeSec - startTime;
+
+    // クリップの端すぎる位置（0.08秒未満）では分割しない
+    if (localSplit <= 0.08 || localSplit >= clipDur - 0.08) {
+      return null;
+    }
+
+    const oldTrimStart = track.trimStart || 0;
+    const oldTrimEnd = track.trimEnd ?? track.duration;
+    const splitBufferPos = oldTrimStart + localSplit;
+
+    // 軌跡キーフレームを前半・後半に分割
+    const splitPos = track.trajectory.getPositionAt(localSplit);
+    const secondTrajectory = new TrajectoryStore(splitPos);
+    const allPts = track.trajectory.points;
+    if (allPts.length > 0) {
+      const firstPts = allPts.filter((p) => p.time < localSplit).map((p) => ({ ...p }));
+      firstPts.push({ time: Math.round(localSplit * 1000) / 1000, ...splitPos });
+
+      const secondPts = [{ time: 0, ...splitPos }];
+      for (const p of allPts) {
+        if (p.time > localSplit) {
+          secondPts.push({
+            ...p,
+            time: Math.round((p.time - localSplit) * 1000) / 1000,
+          });
+        }
+      }
+      track.trajectory.pushUndoSnapshot();
+      track.trajectory.points = firstPts;
+      secondTrajectory.points = secondPts;
+    }
+
+    // 前半トラックの末尾をカット位置に更新（分割後は非ループにして自然なカット編集に）
+    track.trimEnd = Math.round(splitBufferPos * 1000) / 1000;
+    track.loop = false;
+
+    // 後半トラック用のオーディオノードを構築（同じ audioBuffer を共有）
+    const ctx = this.ctx;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = track.muted ? 0 : track.volume;
+
+    const proximityFilter = ctx.createBiquadFilter();
+    proximityFilter.type = 'lowshelf';
+    proximityFilter.frequency.value = 165;
+
+    const airFilter = ctx.createBiquadFilter();
+    airFilter.type = 'lowpass';
+    airFilter.frequency.value = 18000;
+    airFilter.Q.value = 0.5;
+
+    const elevationFilter = ctx.createBiquadFilter();
+    elevationFilter.type = 'peaking';
+    elevationFilter.frequency.value = 7600;
+    elevationFilter.Q.value = 1.1;
+
+    const pannerNode = this.createHrtfPanner(ctx);
+    const reverbSendGain = ctx.createGain();
+    reverbSendGain.gain.value = 0.2;
+
+    gainNode.connect(proximityFilter);
+    proximityFilter.connect(airFilter);
+    airFilter.connect(elevationFilter);
+    elevationFilter.connect(pannerNode);
+    pannerNode.connect(this.masterGain);
+    airFilter.connect(reverbSendGain);
+    reverbSendGain.connect(this.roomConvolver);
+
+    const secondTrack = {
+      id: `track-${trackIdCounter++}`,
+      name: `${track.name} (2)`,
+      fileName: track.fileName,
+      duration: track.duration,
+      trimStart: Math.round(splitBufferPos * 1000) / 1000,
+      trimEnd: oldTrimEnd,
+      startTime: Math.round(globalTimeSec * 1000) / 1000,
+      audioBuffer: track.audioBuffer,
+      volume: track.volume,
+      muted: track.muted,
+      loop: false,
+      color: track.color,
+      trajectory: secondTrajectory,
+      gainNode,
+      proximityFilter,
+      airFilter,
+      elevationFilter,
+      pannerNode,
+      reverbSendGain,
+      sourceNode: null,
+      currentPos: { ...splitPos },
+    };
+
+    this.applyTrackPosition(secondTrack, secondTrack.currentPos);
+    const idx = this.tracks.indexOf(track);
+    this.tracks.splice(idx + 1, 0, secondTrack);
+
+    if (this.isPlaying) {
+      const now = this.getCurrentTime();
+      this.startTrackSource(track, now);
+      this.startTrackSource(secondTrack, now);
+    }
+
+    return secondTrack;
+  }
+
+  /**
+   * 現在のタイムライン全体（立体音響HRTF・軌跡・空間の響き・カット編集すべて込み）を
+   * OfflineAudioContext でステレオ WAV Blob として書き出す
+   */
+  async exportWavBlob(sampleRate = 44100) {
+    const totalDuration = this.getTotalDuration();
+    if (this.tracks.length === 0 || totalDuration <= 0) {
+      throw new Error('書き出す音源がありません');
+    }
+
+    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OfflineCtx) {
+      throw new Error('このブラウザはオフライン書き出し（OfflineAudioContext）に対応していません');
+    }
+
+    const preset = ROOM_PRESETS[this.roomPresetId] || ROOM_PRESETS.normal;
+    // 残響の余韻分を末尾に少し足す
+    const tailPad = preset.wetGain > 0 ? Math.min(1.5, preset.decaySec) : 0.05;
+    const renderDuration = totalDuration + tailPad;
+    const totalFrames = Math.ceil(renderDuration * sampleRate);
+
+    const offlineCtx = new OfflineCtx(2, totalFrames, sampleRate);
+
+    const masterGain = offlineCtx.createGain();
+    masterGain.gain.value = this.masterVolume;
+
+    const limiter = offlineCtx.createDynamicsCompressor();
+    limiter.threshold.value = -3.0;
+    limiter.knee.value = 12.0;
+    limiter.ratio.value = 6.0;
+    limiter.attack.value = 0.005;
+    limiter.release.value = 0.12;
+    masterGain.connect(limiter);
+    limiter.connect(offlineCtx.destination);
+
+    // 空間初期反射・残響バス
+    const roomConvolver = offlineCtx.createConvolver();
+    roomConvolver.normalize = false;
+    roomConvolver.buffer = createRoomImpulseResponse(offlineCtx, preset);
+    const reverbReturn = offlineCtx.createGain();
+    reverbReturn.gain.value = preset.wetGain;
+    roomConvolver.connect(reverbReturn);
+    reverbReturn.connect(masterGain);
+
+    // リスナーは正面・水平基準で書き出し
+    const listener = offlineCtx.listener;
+    if (listener.forwardX) {
+      listener.forwardX.setValueAtTime(0, 0);
+      listener.forwardY.setValueAtTime(0, 0);
+      listener.forwardZ.setValueAtTime(-1, 0);
+      listener.upX.setValueAtTime(0, 0);
+      listener.upY.setValueAtTime(1, 0);
+      listener.upZ.setValueAtTime(0, 0);
+    }
+
+    const automationStep = 0.05; // 20Hz で立体軌跡を滑らかにスケジュール
+
+    for (const track of this.tracks) {
+      if (track.muted || !track.audioBuffer) continue;
+
+      const trimStart = Math.max(0, track.trimStart || 0);
+      const trimEnd = Math.min(track.duration, track.trimEnd ?? track.duration);
+      const clipDur = Math.max(0.05, trimEnd - trimStart);
+      const startTime = Math.max(0, track.startTime || 0);
+      const endTime = track.loop ? totalDuration : Math.min(totalDuration, startTime + clipDur);
+      if (endTime <= startTime) continue;
+
+      const gainNode = offlineCtx.createGain();
+      gainNode.gain.value = track.volume;
+
+      const proximityFilter = offlineCtx.createBiquadFilter();
+      proximityFilter.type = 'lowshelf';
+      proximityFilter.frequency.value = 165;
+
+      const airFilter = offlineCtx.createBiquadFilter();
+      airFilter.type = 'lowpass';
+      airFilter.Q.value = 0.5;
+
+      const elevationFilter = offlineCtx.createBiquadFilter();
+      elevationFilter.type = 'peaking';
+      elevationFilter.frequency.value = 7600;
+      elevationFilter.Q.value = 1.1;
+
+      const pannerNode = this.createHrtfPanner(offlineCtx);
+      const reverbSend = offlineCtx.createGain();
+
+      gainNode.connect(proximityFilter);
+      proximityFilter.connect(airFilter);
+      airFilter.connect(elevationFilter);
+      elevationFilter.connect(pannerNode);
+      pannerNode.connect(masterGain);
+      airFilter.connect(reverbSend);
+      reverbSend.connect(roomConvolver);
+
+      // 軌跡・フィルタをタイムラインに沿ってオートメーション登録
+      const hasTraj = track.trajectory.hasTrajectory();
+      const times = [startTime];
+      if (hasTraj) {
+        for (let t = startTime + automationStep; t < endTime; t += automationStep) {
+          times.push(t);
+        }
+        times.push(endTime);
+      }
+
+      for (const gt of times) {
+        const lt = track.loop
+          ? ((gt - startTime) % clipDur + clipDur) % clipDur
+          : Math.min(gt - startTime, clipDur);
+        const pos = track.trajectory.getPositionAt(lt);
+        const { x, y, z } = sphericalToCartesian(pos.azimuth, pos.elevation, pos.distance);
+
+        if (pannerNode.positionX) {
+          pannerNode.positionX.setValueAtTime(x, gt);
+          pannerNode.positionY.setValueAtTime(y, gt);
+          pannerNode.positionZ.setValueAtTime(z, gt);
+        }
+
+        const dist = Math.max(0.2, pos.distance);
+        const frontDot = clamp(-z / dist, -1, 1);
+        const upDot = clamp(y / dist, -1, 1);
+        const proximity = clamp((0.8 - dist) / 0.6, 0, 1);
+        proximityFilter.gain.setValueAtTime(proximity * proximity * preset.proximityBoostDb, gt);
+
+        const distNorm = clamp((dist - 0.2) / 1.8, 0, 1);
+        const maxHz = preset.maxAirHz ?? 20000;
+        const airCutoff = maxHz * Math.pow(0.32, distNorm);
+        const backFactor = frontDot < 0 ? 1 + frontDot * 0.42 : 1;
+        airFilter.frequency.setValueAtTime(clamp(airCutoff * backFactor, 1200, maxHz), gt);
+
+        elevationFilter.gain.setValueAtTime(upDot * 2.4, gt);
+
+        const minSend = preset.minSend ?? 0.02;
+        const maxSend = preset.maxSend ?? 0.34;
+        reverbSend.gain.setValueAtTime(minSend + Math.pow(distNorm, 0.9) * (maxSend - minSend), gt);
+      }
+
+      const source = offlineCtx.createBufferSource();
+      source.buffer = track.audioBuffer;
+      source.loop = track.loop;
+      source.loopStart = trimStart;
+      source.loopEnd = trimEnd;
+      source.connect(gainNode);
+
+      if (track.loop) {
+        source.start(startTime, trimStart);
+        source.stop(endTime);
+      } else {
+        source.start(startTime, trimStart, endTime - startTime);
+      }
+    }
+
+    const rendered = await offlineCtx.startRendering();
+    return audioBufferToWavBlob(rendered);
   }
 
   getCurrentTime() {
@@ -629,13 +929,14 @@ export class SpatialAudioEngine {
   }
 
   getTrackTime(track, globalTime = this.getCurrentTime()) {
-    if (track.duration <= 0) return 0;
+    const clipDur = this.getClipDuration(track);
+    if (clipDur <= 0) return 0;
     const localTime = globalTime - (track.startTime || 0);
     if (localTime <= 0) return 0;
     if (track.loop) {
-      return ((localTime % track.duration) + track.duration) % track.duration;
+      return ((localTime % clipDur) + clipDur) % clipDur;
     }
-    return Math.min(localTime, track.duration);
+    return Math.min(localTime, clipDur);
   }
 
   async play() {
@@ -836,4 +1137,54 @@ export class SpatialAudioEngine {
       );
     }
   }
+}
+
+/**
+ * AudioBuffer を 16-bit PCM WAV の Blob にエンコードする
+ */
+function audioBufferToWavBlob(buffer) {
+  const numChannels = Math.min(2, buffer.numberOfChannels);
+  const sampleRate = buffer.sampleRate;
+  const numFrames = buffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = numFrames * blockAlign;
+  const arrayBuffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(arrayBuffer);
+
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(buffer.getChannelData(ch));
+  }
+
+  let offset = 44;
+  for (let i = 0; i < numFrames; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const s = Math.max(-1, Math.min(1, channels[ch][i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  return new Blob([arrayBuffer], { type: 'audio/wav' });
 }

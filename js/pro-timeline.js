@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime } from './trajectory.js?v=10';
+import { formatTime } from './trajectory.js?v=11';
 
 const RULER_H = 28;
 const AUDIO_H = 54; // 上段：音声波形クリップ
@@ -67,13 +67,19 @@ export class ProTimelineView {
     this.callbacks.onKeyframeSelectionChange(null);
   }
 
+  getClipDuration(track) {
+    const tStart = Math.max(0, track.trimStart || 0);
+    const tEnd = Math.min(track.duration, track.trimEnd ?? track.duration);
+    return Math.max(0.05, tEnd - tStart);
+  }
+
   /**
    * タイムラインの総表示長（秒）
    */
   getTimelineDuration() {
     const tracks = this.callbacks.getTracks();
     const contentEnd = tracks.reduce(
-      (max, t) => Math.max(max, (t.startTime || 0) + t.duration),
+      (max, t) => Math.max(max, (t.startTime || 0) + this.getClipDuration(t)),
       0
     );
     return Math.max(20, Math.ceil(contentEnd + 8));
@@ -229,23 +235,45 @@ export class ProTimelineView {
         return;
       }
 
-      // 4. 上段：波形クリップ本体のヒットテスト → ドラッグで開始時刻を移動
+      // 4. 上段：波形クリップの両端トリムまたは本体移動
+      const clipDur = this.getClipDuration(track);
       const clipX = this.timeToX(startTime);
-      const clipW = Math.max(12, track.duration * this.pxPerSec);
-      if (x >= clipX && x <= clipX + clipW && y >= laneTop + 5 && y <= keyLaneTop - 4) {
+      const clipW = Math.max(14, clipDur * this.pxPerSec);
+      if (x >= clipX - 4 && x <= clipX + clipW + 4 && y >= laneTop + 5 && y <= keyLaneTop - 4) {
         e.preventDefault();
         this.canvas.setPointerCapture(e.pointerId);
         this.activePointerId = e.pointerId;
         this.selectedKeyframe = null;
         this.callbacks.onKeyframeSelectionChange(null);
 
-        this.drag = {
-          type: 'clip',
-          track,
-          grabOffsetSec: this.xToTime(x) - startTime,
-          moved: false,
-          clickTime: this.xToTime(x),
-        };
+        const edgeZone = Math.min(9, clipW * 0.25);
+        if (x <= clipX + edgeZone) {
+          this.drag = {
+            type: 'trim-left',
+            track,
+            origStartTime: startTime,
+            origTrimStart: track.trimStart || 0,
+            origTrimEnd: track.trimEnd ?? track.duration,
+            startPointerX: x,
+          };
+        } else if (x >= clipX + clipW - edgeZone) {
+          this.drag = {
+            type: 'trim-right',
+            track,
+            origStartTime: startTime,
+            origTrimStart: track.trimStart || 0,
+            origTrimEnd: track.trimEnd ?? track.duration,
+            startPointerX: x,
+          };
+        } else {
+          this.drag = {
+            type: 'clip',
+            track,
+            grabOffsetSec: this.xToTime(x) - startTime,
+            moved: false,
+            clickTime: this.xToTime(x),
+          };
+        }
         return;
       }
 
@@ -278,9 +306,15 @@ export class ProTimelineView {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.drag || e.pointerId !== this.activePointerId) return;
+      const { x, y } = this.getPointerCoords(e);
+
+      // 非ドラッグ時はクリップ端ホバーでリサイズカーソル表示
+      if (!this.drag) {
+        this.updateHoverCursor(x, y);
+        return;
+      }
+      if (e.pointerId !== this.activePointerId) return;
       e.preventDefault();
-      const { x } = this.getPointerCoords(e);
 
       if (this.drag.type === 'scrub') {
         this.callbacks.onSeek(this.xToTime(x));
@@ -292,11 +326,32 @@ export class ProTimelineView {
           this.callbacks.onMoveClipStart(this.drag.track, snapped);
           this.resize();
         }
+      } else if (this.drag.type === 'trim-left') {
+        const { track, origStartTime, origTrimStart, origTrimEnd, startPointerX } = this.drag;
+        const deltaSec = (x - startPointerX) / this.pxPerSec;
+        // 元の音声の 0 秒より前には伸ばせず、origTrimEnd - 0.1 より右にも詰めない
+        const minDelta = Math.max(-origTrimStart, -origStartTime);
+        const maxDelta = (origTrimEnd - origTrimStart) - 0.15;
+        const clampedDelta = Math.max(minDelta, Math.min(maxDelta, deltaSec));
+        const nextStart = this.snapTime(origStartTime + clampedDelta);
+        const actualDelta = nextStart - origStartTime;
+        const nextTrimStart = Math.max(0, Math.min(origTrimEnd - 0.15, origTrimStart + actualDelta));
+        this.callbacks.onTrimClip(track, nextTrimStart, origTrimEnd, origStartTime + (nextTrimStart - origTrimStart));
+        this.resize();
+      } else if (this.drag.type === 'trim-right') {
+        const { track, origStartTime, origTrimStart, origTrimEnd, startPointerX } = this.drag;
+        const deltaSec = (x - startPointerX) / this.pxPerSec;
+        const rawEnd = origTrimEnd + deltaSec;
+        const snappedLen = Math.max(0.15, this.snapTime(rawEnd - origTrimStart));
+        const nextTrimEnd = Math.min(track.duration, origTrimStart + snappedLen);
+        this.callbacks.onTrimClip(track, origTrimStart, nextTrimEnd, origStartTime);
+        this.resize();
       } else if (this.drag.type === 'keyframe') {
         const { track } = this.drag;
         const startTime = track.startTime || 0;
+        const clipDur = this.getClipDuration(track);
         const rawLocal = this.xToTime(x) - startTime;
-        const clamped = Math.max(0, Math.min(track.duration, this.snapTime(rawLocal)));
+        const clamped = Math.max(0, Math.min(clipDur, this.snapTime(rawLocal)));
         const newIdx = track.trajectory.movePointTime(this.drag.index, clamped);
         if (newIdx !== -1) {
           this.drag.index = newIdx;
@@ -320,6 +375,35 @@ export class ProTimelineView {
 
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
+  }
+
+  updateHoverCursor(x, y) {
+    if (y <= RULER_H && x >= HEADER_W) {
+      this.canvas.style.cursor = 'ew-resize';
+      return;
+    }
+    const tracks = this.callbacks.getTracks();
+    const laneIdx = Math.floor((y - RULER_H) / LANE_H);
+    if (laneIdx >= 0 && laneIdx < tracks.length && x >= HEADER_W) {
+      const track = tracks[laneIdx];
+      const laneTop = RULER_H + laneIdx * LANE_H;
+      const keyLaneTop = laneTop + AUDIO_H;
+      if (y >= laneTop + 5 && y <= keyLaneTop - 4) {
+        const startTime = track.startTime || 0;
+        const clipX = this.timeToX(startTime);
+        const clipW = Math.max(14, this.getClipDuration(track) * this.pxPerSec);
+        const edgeZone = Math.min(9, clipW * 0.25);
+        if (Math.abs(x - clipX) <= edgeZone || Math.abs(x - (clipX + clipW)) <= edgeZone) {
+          this.canvas.style.cursor = 'col-resize';
+          return;
+        }
+        if (x > clipX && x < clipX + clipW) {
+          this.canvas.style.cursor = 'grab';
+          return;
+        }
+      }
+    }
+    this.canvas.style.cursor = 'default';
   }
 
   /**
@@ -443,10 +527,13 @@ export class ProTimelineView {
       ctx.fillStyle = pts.length > 0 ? violet : text2;
       ctx.fillText(pts.length > 0 ? `${pts.length}点` : '固定', HEADER_W - 10, keyLaneTop + KEY_H * 0.5);
 
-      // ========== 上段：音声波形クリップ本体 ==========
+      // ========== 上段：音声波形クリップ本体（トリミング範囲のみ描画） ==========
       const startTime = track.startTime || 0;
+      const trimStart = Math.max(0, track.trimStart || 0);
+      const trimEnd = Math.min(track.duration, track.trimEnd ?? track.duration);
+      const clipDur = Math.max(0.05, trimEnd - trimStart);
       const clipX = this.timeToX(startTime);
-      const clipW = Math.max(12, track.duration * this.pxPerSec);
+      const clipW = Math.max(14, clipDur * this.pxPerSec);
       const clipY = top + 5;
       const clipH = AUDIO_H - 10;
 
@@ -461,20 +548,31 @@ export class ProTimelineView {
       ctx.fillRect(clipX + 1, clipY + 1, clipW - 2, 3.5);
       ctx.globalAlpha = 1;
 
-      // 波形プレビュー（上段いっぱいに見やすく描画）
+      // トリミング区間に合わせた波形プレビュー
       const peaks = this.getWaveformPeaks(track.audioBuffer);
-      if (peaks) {
+      if (peaks && track.duration > 0) {
+        const startBin = Math.floor((trimStart / track.duration) * peaks.length);
+        const endBin = Math.max(startBin + 1, Math.ceil((trimEnd / track.duration) * peaks.length));
+        const visibleBins = endBin - startBin;
         const waveMidY = clipY + clipH * 0.56;
         const maxAmp = clipH * 0.36;
-        const barStep = clipW / peaks.length;
+        const barStep = clipW / visibleBins;
         ctx.fillStyle = track.color;
         ctx.globalAlpha = track.muted ? 0.14 : (dark ? 0.38 : 0.32);
-        for (let b = 0; b < peaks.length; b++) {
-          const bh = Math.max(1.5, peaks[b] * maxAmp * 2);
+        for (let b = 0; b < visibleBins; b++) {
+          const pk = peaks[Math.min(peaks.length - 1, startBin + b)];
+          const bh = Math.max(1.5, pk * maxAmp * 2);
           ctx.fillRect(clipX + b * barStep, waveMidY - bh * 0.5, Math.max(1, barStep - 0.5), bh);
         }
         ctx.globalAlpha = 1;
       }
+
+      // 両端トリムハンドルの控えめな目印
+      ctx.fillStyle = isSelected ? track.color : lineStrong;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(clipX + 2, clipY + 14, 2, clipH - 22);
+      ctx.fillRect(clipX + clipW - 4, clipY + 14, 2, clipH - 22);
+      ctx.globalAlpha = 1;
 
       // クリップ枠線
       this.roundRect(ctx, clipX, clipY, clipW, clipH, 5);

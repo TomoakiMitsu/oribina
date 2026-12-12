@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
   <div class="app-shell">
@@ -442,10 +442,12 @@
                   </svg>
                   <span>音声を追加</span>
                 </label>
-                <button id="btn-pro-add-key" class="btn btn-sm btn-surface" type="button" disabled>◆ キーフレーム追加</button>
+                <button id="btn-pro-split" class="btn btn-sm btn-surface" type="button" title="再生位置でクリップを分割 (Cキー)" disabled>✂ 分割</button>
+                <button id="btn-pro-add-key" class="btn btn-sm btn-surface" type="button" disabled>◆ キー追加</button>
                 <button id="btn-pro-del-key" class="btn btn-sm btn-ghost" type="button" disabled>キー削除</button>
                 <button id="btn-pro-undo" class="btn btn-sm btn-ghost" type="button" disabled>取り消し</button>
-                <button id="btn-pro-clear-keys" class="btn btn-sm btn-ghost" type="button" disabled>軌跡を消去</button>
+                <button id="btn-pro-clear-keys" class="btn btn-sm btn-ghost" type="button" disabled>軌跡消去</button>
+                <button id="btn-pro-export" class="btn btn-sm btn-solid" type="button" title="立体音響ミックスをWAVファイルで書き出し" disabled>WAV書き出し</button>
               </div>
 
               <div class="pro-toolbar-right">
@@ -550,6 +552,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=10"></script>
+  <script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>

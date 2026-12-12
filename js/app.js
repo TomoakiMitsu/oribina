@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=10';
-import { PlacementPadView } from './placement-view.js?v=10';
-import { SpaceView } from './space-view.js?v=10';
-import { ProTimelineView } from './pro-timeline.js?v=10';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=10';
+import { SpatialAudioEngine } from './audio-engine.js?v=11';
+import { PlacementPadView } from './placement-view.js?v=11';
+import { SpaceView } from './space-view.js?v=11';
+import { ProTimelineView } from './pro-timeline.js?v=11';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=11';
 
 const engine = new SpatialAudioEngine();
 
@@ -122,6 +122,8 @@ const dom = {
   proSliderDist: document.getElementById('pro-slider-dist'),
   proValDist: document.getElementById('pro-val-dist'),
 
+  btnProSplit: document.getElementById('btn-pro-split'),
+  btnProExport: document.getElementById('btn-pro-export'),
   btnProAddKey: document.getElementById('btn-pro-add-key'),
   btnProDelKey: document.getElementById('btn-pro-del-key'),
   btnProUndo: document.getElementById('btn-pro-undo'),
@@ -216,6 +218,11 @@ const proTimeline = new ProTimelineView(dom.proTimelineCanvas, dom.proTimelineSc
   },
   onMoveClipStart: (track, newStart) => {
     engine.setTrackStartTime(track, newStart);
+    refreshProInspector();
+    refreshTransportUI();
+  },
+  onTrimClip: (track, nextTrimStart, nextTrimEnd, nextStartTime) => {
+    engine.setTrackTrim(track, nextTrimStart, nextTrimEnd, nextStartTime);
     refreshProInspector();
     refreshTransportUI();
   },
@@ -535,6 +542,8 @@ function updateTrajectoryControls() {
     dom.trajectoryStatus.textContent = '軌跡: 未選択';
     dom.btnUndoTraj.disabled = true;
     dom.btnClearTraj.disabled = true;
+    dom.btnProSplit.disabled = true;
+    dom.btnProExport.disabled = engine.tracks.length === 0;
     dom.btnProAddKey.disabled = true;
     dom.btnProDelKey.disabled = true;
     dom.btnProUndo.disabled = true;
@@ -552,6 +561,8 @@ function updateTrajectoryControls() {
   const hasTraj = track.trajectory.hasTrajectory();
   dom.btnUndoTraj.disabled = !canUndo;
   dom.btnClearTraj.disabled = !hasTraj;
+  dom.btnProSplit.disabled = false;
+  dom.btnProExport.disabled = engine.tracks.length === 0;
   dom.btnProAddKey.disabled = false;
   dom.btnProUndo.disabled = !canUndo;
   dom.btnProClearKeys.disabled = !hasTraj;
@@ -757,6 +768,53 @@ dom.btnProDeleteTrack.addEventListener('click', () => {
   dom.btnTrackDelete.click();
 });
 
+// 再生ヘッド位置で選択トラックを分割（カット編集）
+function splitSelectedTrackAtPlayhead() {
+  const track = getSelectedTrack();
+  if (!track) return;
+  const now = engine.getCurrentTime();
+  const created = engine.splitTrackAt(track, now);
+  if (created) {
+    proTimeline.clearSelectedKeyframe();
+    selectTrack(created.id);
+    refreshAllUI();
+  }
+}
+
+dom.btnProSplit.addEventListener('click', splitSelectedTrackAtPlayhead);
+
+// 立体音響タイムライン全体を WAV で書き出し
+let isExportingWav = false;
+dom.btnProExport.addEventListener('click', async () => {
+  if (isExportingWav || engine.tracks.length === 0) return;
+  isExportingWav = true;
+  dom.btnProExport.disabled = true;
+  dom.btnProExport.textContent = '書き出し中…';
+
+  try {
+    const wavBlob = await engine.exportWavBlob(44100);
+    const url = URL.createObjectURL(wavBlob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    a.href = url;
+    a.download = `luma-spatial-${stamp}.wav`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (err) {
+    dom.loadErrorList.innerHTML = '';
+    const li = document.createElement('li');
+    li.textContent = `書き出しエラー：${err && err.message ? err.message : 'WAVの生成に失敗しました'}`;
+    dom.loadErrorList.appendChild(li);
+    dom.loadError.classList.remove('hidden');
+  } finally {
+    isExportingWav = false;
+    dom.btnProExport.textContent = 'WAV書き出し';
+    dom.btnProExport.disabled = engine.tracks.length === 0;
+  }
+});
+
 dom.btnProAddKey.addEventListener('click', () => {
   const track = getSelectedTrack();
   if (!track) return;
@@ -946,10 +1004,13 @@ window.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-  // Space キーで再生/一時停止（PC編集ショートカット）
+  // Space キーで再生/一時停止、C キーで分割（PC編集ショートカット）
   if (e.code === 'Space' && engine.tracks.length > 0) {
     e.preventDefault();
     engine.togglePlay().then(() => refreshTransportUI());
+  } else if ((e.key === 'c' || e.key === 'C') && state.mode === 'pro') {
+    e.preventDefault();
+    splitSelectedTrackAtPlayhead();
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.mode === 'pro' && proTimeline.selectedKeyframe) {
     e.preventDefault();
     deleteSelectedProKeyframe();
