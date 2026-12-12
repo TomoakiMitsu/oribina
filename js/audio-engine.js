@@ -16,7 +16,7 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=22';
+} from './trajectory.js?v=23';
 
 let trackIdCounter = 1;
 
@@ -613,7 +613,7 @@ export class SpatialAudioEngine {
       distance: 1.2,
     });
 
-    const defaultLoop = options.loop !== undefined ? Boolean(options.loop) : true;
+    const defaultLoop = options.loop !== undefined ? Boolean(options.loop) : false;
 
     const track = {
       id: `track-${trackIdCounter++}`,

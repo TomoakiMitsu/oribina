@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=22';
-import { PlacementPadView } from './placement-view.js?v=22';
-import { SpaceView } from './space-view.js?v=22';
-import { ProTimelineView } from './pro-timeline.js?v=22';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=22';
+import { SpatialAudioEngine } from './audio-engine.js?v=23';
+import { PlacementPadView } from './placement-view.js?v=23';
+import { SpaceView } from './space-view.js?v=23';
+import { ProTimelineView } from './pro-timeline.js?v=23';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=23';
 
 const engine = new SpatialAudioEngine();
 
@@ -468,7 +468,7 @@ dom.fileInput.addEventListener('change', async (e) => {
             }
           }
         }
-        const track = await engine.addAudioFile(file, { loop: !isPro });
+        const track = await engine.addAudioFile(file, { loop: false });
         lastAddedTrack = track;
         // 1件成功するごとに一覧・空間図へ即時反映
         if (!state.selectedTrackId) {
@@ -1298,7 +1298,7 @@ requestAnimationFrame(() => {
       'assets/coeiroink_ririn_whisper_sample.wav',
       'ささやきサンプル（リリンちゃん）',
       'coeiroink_ririn_whisper_sample.wav',
-      { loop: true }
+      { loop: false }
     );
     // ささやき声が立体的に聴きやすい距離（正面 0.65m）へ初期配置
     voiceTrack.trajectory.setBasePosition({ azimuth: 0, elevation: 0, distance: 0.65 });
@@ -1316,7 +1316,7 @@ requestAnimationFrame(() => {
       'assets/maou_14_shining_star.mp3',
       'シャイニングスター',
       'maou_14_shining_star.mp3',
-      { loop: true }
+      { loop: false }
     );
     // 初期状態ではささやきサンプルが明瞭に聴こえるよう音楽サンプルは消音で待機
     engine.setTrackMuted(musicTrack, true);
