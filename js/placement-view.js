@@ -13,7 +13,8 @@ import {
   DEFAULT_MAX_DISTANCE,
   clamp,
   wrapAngle,
-} from './trajectory.js?v=12';
+  drawTrackShape,
+} from './trajectory.js?v=13';
 
 const TILT_RAD = 34 * DEG_TO_RAD;
 const SIN_TILT = Math.sin(TILT_RAD);
@@ -30,6 +31,7 @@ export class PlacementPadView {
     this.callbacks = callbacks;
 
     this.viewMode = '2d'; // '2d' | '3d'
+    this.markerStyle = 'color'; // 'color' | 'shape'
     this.maxDistance = callbacks.maxDistance ?? DEFAULT_MAX_DISTANCE;
     this.isProMode = Boolean(callbacks.isProMode);
 
@@ -64,6 +66,17 @@ export class PlacementPadView {
 
   setViewMode(mode) {
     this.viewMode = mode === '3d' ? '3d' : '2d';
+  }
+
+  setMarkerStyle(style) {
+    this.markerStyle = style === 'shape' ? 'shape' : 'color';
+  }
+
+  getTrackVisualColor(track) {
+    if (this.markerStyle === 'shape') {
+      return this.isDark ? '#3CA69B' : '#1E8A7E';
+    }
+    return track.color;
   }
 
   setMaxDistance(distMeters) {
@@ -686,12 +699,13 @@ export class PlacementPadView {
       const isSelected = track.id === selectedTrackId;
 
       // 床面への垂直ドロップライン＆影ドット（高さが直感的に分かる）
+      const visColor = this.getTrackVisualColor(track);
       if (Math.abs(track.currentPos.elevation) >= 2) {
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(floorPt.x, floorPt.y);
         ctx.lineTo(pt.x, pt.y);
-        ctx.strokeStyle = track.color;
+        ctx.strokeStyle = visColor;
         ctx.globalAlpha = isSelected ? 0.55 : 0.28;
         ctx.lineWidth = 1.2;
         ctx.setLineDash([3, 3]);
@@ -700,7 +714,7 @@ export class PlacementPadView {
 
         ctx.beginPath();
         ctx.arc(floorPt.x, floorPt.y, 3, 0, Math.PI * 2);
-        ctx.fillStyle = track.color;
+        ctx.fillStyle = visColor;
         ctx.globalAlpha = isSelected ? 0.45 : 0.22;
         ctx.fill();
         ctx.restore();
@@ -768,7 +782,7 @@ export class PlacementPadView {
       }
     }
 
-    ctx.strokeStyle = track.color;
+    ctx.strokeStyle = this.getTrackVisualColor(track);
     ctx.globalAlpha = isSelected ? 0.65 : 0.22;
     ctx.lineWidth = isSelected ? 2.4 : 1.4;
     ctx.lineCap = 'round';
@@ -802,7 +816,7 @@ export class PlacementPadView {
       }
     }
 
-    ctx.strokeStyle = track.color;
+    ctx.strokeStyle = this.getTrackVisualColor(track);
     ctx.globalAlpha = isSelected ? 0.7 : 0.25;
     ctx.lineWidth = isSelected ? 2.4 : 1.4;
     ctx.lineCap = 'round';
@@ -814,6 +828,8 @@ export class PlacementPadView {
   drawTrackNode(ctx, track, pt, isSelected, isPlaying) {
     const pos = track.currentPos;
     const dark = this.isDark;
+    const visColor = this.getTrackVisualColor(track);
+    const shape = this.markerStyle === 'shape' ? (track.shape || 'circle') : 'circle';
 
     ctx.save();
 
@@ -822,7 +838,7 @@ export class PlacementPadView {
       const pulseR = (isSelected ? 16 : 12) + wave * 12;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
-      ctx.strokeStyle = track.color;
+      ctx.strokeStyle = visColor;
       ctx.globalAlpha = (1 - wave) * (isSelected ? 0.55 : 0.25);
       ctx.lineWidth = 2;
       ctx.stroke();
@@ -831,21 +847,16 @@ export class PlacementPadView {
     if (isSelected) {
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 17, 0, Math.PI * 2);
-      ctx.fillStyle = track.color;
+      ctx.fillStyle = visColor;
       ctx.globalAlpha = 0.22;
       ctx.fill();
     }
 
     ctx.globalAlpha = track.muted ? 0.4 : 1.0;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, isSelected ? 11 : 8, 0, Math.PI * 2);
-    ctx.fillStyle = track.color;
-    ctx.fill();
-    ctx.strokeStyle = isSelected
+    const strokeColor = isSelected
       ? (dark ? '#ffffff' : '#141518')
       : (dark ? 'rgba(15, 23, 42, 0.8)' : 'rgba(255, 255, 255, 0.9)');
-    ctx.lineWidth = isSelected ? 2.4 : 1.5;
-    ctx.stroke();
+    drawTrackShape(ctx, shape, pt.x, pt.y, isSelected ? 11 : 8, visColor, strokeColor, isSelected ? 2.4 : 1.5);
 
     // 2Dモードのみ上下仰角インジケーター表示（3Dでは高さ自体で表現）
     if (this.viewMode === '2d' && Math.abs(pos.elevation) >= 10) {

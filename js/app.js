@@ -7,18 +7,19 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=12';
-import { PlacementPadView } from './placement-view.js?v=12';
-import { SpaceView } from './space-view.js?v=12';
-import { ProTimelineView } from './pro-timeline.js?v=12';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=12';
+import { SpatialAudioEngine } from './audio-engine.js?v=13';
+import { PlacementPadView } from './placement-view.js?v=13';
+import { SpaceView } from './space-view.js?v=13';
+import { ProTimelineView } from './pro-timeline.js?v=13';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=13';
 
 const engine = new SpatialAudioEngine();
 
 const state = {
-  mode: 'placement', // 'placement' | 'space'
+  mode: 'placement', // 'placement' | 'space' | 'pro'
   padMode: 'listen', // 'listen' (デフォルト: 視聴) | 'record' (記録)
   padView: '2d', // '2d' (2D円) | '3d' (3D天蓋)
+  markerStyle: 'color', // 'color' (色分け) | 'shape' (形分け)
   selectedTrackId: null,
   isSeeking: false,
   isLoadingFiles: false,
@@ -126,6 +127,7 @@ const dom = {
   proValDist: document.getElementById('pro-val-dist'),
 
   btnProSplit: document.getElementById('btn-pro-split'),
+  btnProDeleteClip: document.getElementById('btn-pro-delete-clip'),
   btnProExport: document.getElementById('btn-pro-export'),
   btnProAddKey: document.getElementById('btn-pro-add-key'),
   btnProDelKey: document.getElementById('btn-pro-del-key'),
@@ -334,6 +336,26 @@ dom.btnPad3d.addEventListener('click', () => setPadView('3d'));
 dom.btnPro2d.addEventListener('click', () => setPadView('2d'));
 dom.btnPro3d.addEventListener('click', () => setPadView('3d'));
 
+// 色分け / 形分け（◯△□✕◇☆）の表示切替（全ビュー同期）
+const markerStyleButtons = document.querySelectorAll('.marker-style-btn');
+function setMarkerStyle(nextStyle) {
+  state.markerStyle = nextStyle === 'shape' ? 'shape' : 'color';
+  markerStyleButtons.forEach((btn) => {
+    const active = btn.dataset.markerStyle === state.markerStyle;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  placementView.setMarkerStyle(state.markerStyle);
+  proPadView.setMarkerStyle(state.markerStyle);
+  spaceView.setMarkerStyle(state.markerStyle);
+  proTimeline.setMarkerStyle(state.markerStyle);
+  renderTrackList();
+}
+
+markerStyleButtons.forEach((btn) => {
+  btn.addEventListener('click', () => setMarkerStyle(btn.dataset.markerStyle));
+});
+
 // Pro編集の空間モニター最大半径（50cm 〜 10m）拡大縮小バー
 dom.proScaleSlider.addEventListener('input', () => {
   const val = parseFloat(dom.proScaleSlider.value);
@@ -457,9 +479,16 @@ function renderTrackList() {
     const left = document.createElement('div');
     left.className = 'track-item-left';
 
-    const dot = document.createElement('span');
-    dot.className = 'track-dot';
-    dot.style.backgroundColor = track.color;
+    let markEl;
+    if (state.markerStyle === 'shape') {
+      markEl = document.createElement('span');
+      markEl.className = 'track-shape-mark';
+      markEl.textContent = SHAPE_SYMBOLS[track.shape] || '●';
+    } else {
+      markEl = document.createElement('span');
+      markEl.className = 'track-dot';
+      markEl.style.backgroundColor = track.color;
+    }
 
     const meta = document.createElement('div');
     meta.className = 'track-meta';
@@ -471,13 +500,13 @@ function renderTrackList() {
     const subEl = document.createElement('div');
     subEl.className = 'track-sub-text';
     const durSpan = document.createElement('span');
-    durSpan.textContent = formatTime(track.duration);
+    durSpan.textContent = formatTime(engine.getClipDuration(track));
     const volSpan = document.createElement('span');
     volSpan.textContent = `音量 ${Math.round(track.volume * 100)}%`;
     subEl.append(durSpan, volSpan);
 
     meta.append(nameEl, subEl);
-    left.append(dot, meta);
+    left.append(markEl, meta);
 
     const badges = document.createElement('div');
     badges.className = 'track-badges';
@@ -546,6 +575,7 @@ function updateTrajectoryControls() {
     dom.btnUndoTraj.disabled = true;
     dom.btnClearTraj.disabled = true;
     dom.btnProSplit.disabled = true;
+    dom.btnProDeleteClip.disabled = true;
     dom.btnProExport.disabled = engine.tracks.length === 0;
     dom.btnProAddKey.disabled = true;
     dom.btnProDelKey.disabled = true;
@@ -565,6 +595,7 @@ function updateTrajectoryControls() {
   dom.btnUndoTraj.disabled = !canUndo;
   dom.btnClearTraj.disabled = !hasTraj;
   dom.btnProSplit.disabled = false;
+  dom.btnProDeleteClip.disabled = false;
   dom.btnProExport.disabled = engine.tracks.length === 0;
   dom.btnProAddKey.disabled = false;
   dom.btnProUndo.disabled = !canUndo;
@@ -768,6 +799,10 @@ dom.proSliderVol.addEventListener('input', () => {
 });
 
 dom.btnProDeleteTrack.addEventListener('click', () => {
+  dom.btnTrackDelete.click();
+});
+
+dom.btnProDeleteClip.addEventListener('click', () => {
   dom.btnTrackDelete.click();
 });
 

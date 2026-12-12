@@ -14,7 +14,8 @@ import {
   clamp,
   wrapAngle,
   sphericalToCartesian,
-} from './trajectory.js?v=12';
+  drawTrackShape,
+} from './trajectory.js?v=13';
 
 const FOV_DEG = 78;
 
@@ -86,6 +87,7 @@ export class SpaceView {
     this.lastPointerY = 0;
 
     this.pulsePhase = 0;
+    this.markerStyle = 'color'; // 'color' | 'shape'
 
     this.colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
     this.isDark = this.colorSchemeQuery.matches;
@@ -96,6 +98,10 @@ export class SpaceView {
     this.handleDeviceOrientation = this.handleDeviceOrientation.bind(this);
     this.bindSwipeEvents();
     this.resize();
+  }
+
+  setMarkerStyle(style) {
+    this.markerStyle = style === 'shape' ? 'shape' : 'color';
   }
 
   resize() {
@@ -502,7 +508,7 @@ export class SpaceView {
       }
     }
 
-    ctx.strokeStyle = track.color;
+    ctx.strokeStyle = this.markerStyle === 'shape' ? (this.isDark ? '#3CA69B' : '#1E8A7E') : track.color;
     ctx.globalAlpha = isSelected ? 0.55 : 0.25;
     ctx.lineWidth = isSelected ? 2 : 1.3;
     ctx.setLineDash([4, 4]);
@@ -523,13 +529,16 @@ export class SpaceView {
     }
 
     ctx.save();
+    const dark = this.isDark;
+    const visColor = this.markerStyle === 'shape' ? (dark ? '#3CA69B' : '#1E8A7E') : track.color;
+    const shape = this.markerStyle === 'shape' ? (track.shape || 'circle') : 'circle';
 
     // 再生中の波紋
     if (isPlaying && !track.muted) {
       const wave = (Math.sin(this.pulsePhase) + 1) * 0.5;
       ctx.beginPath();
       ctx.arc(proj.sx, proj.sy, baseRadius + 4 + wave * 16, 0, Math.PI * 2);
-      ctx.strokeStyle = track.color;
+      ctx.strokeStyle = visColor;
       ctx.globalAlpha = (1 - wave) * 0.5;
       ctx.lineWidth = 2;
       ctx.stroke();
@@ -538,20 +547,13 @@ export class SpaceView {
     // グロー
     ctx.beginPath();
     ctx.arc(proj.sx, proj.sy, baseRadius + 6, 0, Math.PI * 2);
-    ctx.fillStyle = track.color;
+    ctx.fillStyle = visColor;
     ctx.globalAlpha = isSelected ? 0.24 : 0.14;
     ctx.fill();
 
     // 本体
-    const dark = this.isDark;
     ctx.globalAlpha = track.muted ? 0.38 : 0.95;
-    ctx.beginPath();
-    ctx.arc(proj.sx, proj.sy, baseRadius, 0, Math.PI * 2);
-    ctx.fillStyle = track.color;
-    ctx.fill();
-    ctx.strokeStyle = dark ? '#ffffff' : '#141518';
-    ctx.lineWidth = isSelected ? 2.2 : 1.2;
-    ctx.stroke();
+    drawTrackShape(ctx, shape, proj.sx, proj.sy, baseRadius, visColor, dark ? '#ffffff' : '#141518', isSelected ? 2.2 : 1.2);
 
     // ラベルと座標情報（スマホで読みやすいサイズ）
     ctx.globalAlpha = 1;
@@ -710,16 +712,19 @@ export class SpaceView {
       const px = cx + Math.sin(rad) * r;
       const py = cy - Math.cos(rad) * r;
 
+      const visColor = this.markerStyle === 'shape' ? (dark ? '#3CA69B' : '#1E8A7E') : track.color;
+      const shape = this.markerStyle === 'shape' ? (track.shape || 'circle') : 'circle';
       ctx.globalAlpha = track.muted ? 0.35 : 1;
-      ctx.beginPath();
-      ctx.arc(px, py, track.id === selectedTrackId ? 4.5 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = track.color;
-      ctx.fill();
-      if (track.id === selectedTrackId) {
-        ctx.strokeStyle = dark ? '#ffffff' : '#141518';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
+      drawTrackShape(
+        ctx,
+        shape,
+        px,
+        py,
+        track.id === selectedTrackId ? 4.8 : 3.8,
+        visColor,
+        track.id === selectedTrackId ? (dark ? '#ffffff' : '#141518') : null,
+        1.2
+      );
     }
 
     // 自分の位置（中心点）

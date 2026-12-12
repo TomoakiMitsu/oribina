@@ -13,9 +13,10 @@ import {
   viewAnglesToOrientation,
   TrajectoryStore,
   TRACK_COLORS,
+  TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=12';
+} from './trajectory.js?v=13';
 
 let trackIdCounter = 1;
 
@@ -380,10 +381,11 @@ export class SpatialAudioEngine {
       throw new Error('再生可能な音声データが含まれていません');
     }
 
-    const index = this.tracks.length;
+    const index = trackIdCounter - 1;
     const defaultAzimuths = [0, -60, 60, -120, 120, 180];
     const initAzimuth = defaultAzimuths[index % defaultAzimuths.length];
     const color = TRACK_COLORS[index % TRACK_COLORS.length];
+    const shape = TRACK_SHAPES[index % TRACK_SHAPES.length];
     const baseName = customDisplayName || fileName.replace(/\.[^/.]+$/, '') || fileName;
 
     // 1. 個別音量ノード
@@ -446,6 +448,7 @@ export class SpatialAudioEngine {
       muted: false,
       loop: true,
       color,
+      shape,
       trajectory,
       gainNode,
       proximityFilter,
@@ -715,6 +718,7 @@ export class SpatialAudioEngine {
     airFilter.connect(reverbSendGain);
     reverbSendGain.connect(this.roomConvolver);
 
+    const nextStyleIdx = trackIdCounter - 1;
     const secondTrack = {
       id: `track-${trackIdCounter++}`,
       name: `${track.name} (2)`,
@@ -727,7 +731,8 @@ export class SpatialAudioEngine {
       volume: track.volume,
       muted: track.muted,
       loop: false,
-      color: track.color,
+      color: TRACK_COLORS[nextStyleIdx % TRACK_COLORS.length],
+      shape: TRACK_SHAPES[nextStyleIdx % TRACK_SHAPES.length],
       trajectory: secondTrajectory,
       gainNode,
       proximityFilter,

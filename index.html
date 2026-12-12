@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
   <div class="app-shell">
@@ -123,12 +123,18 @@
                   <h2 class="section-title">音源</h2>
                   <span id="track-count" class="count-num">0</span>
                 </div>
-                <label for="audio-file-input" id="btn-add-audio" class="btn btn-sm btn-solid btn-add-audio">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14"/>
-                  </svg>
-                  <span>音声を追加</span>
-                </label>
+                <div class="strip-bar-actions">
+                  <div class="pad-mode-toggle marker-style-toggle" role="group" aria-label="音源の識別表示">
+                    <button class="pad-mode-btn marker-style-btn active" data-marker-style="color" type="button" aria-pressed="true">色分け</button>
+                    <button class="pad-mode-btn marker-style-btn" data-marker-style="shape" type="button" aria-pressed="false">形分け</button>
+                  </div>
+                  <label for="audio-file-input" id="btn-add-audio" class="btn btn-sm btn-solid btn-add-audio">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14"/>
+                    </svg>
+                    <span>音声を追加</span>
+                  </label>
+                </div>
               </div>
               <div id="track-list" class="track-list" role="listbox" aria-label="読み込み済み音源一覧">
                 <div class="empty-tracks">
@@ -466,6 +472,7 @@
                   <span>音声を追加</span>
                 </label>
                 <button id="btn-pro-split" class="btn btn-sm btn-surface" type="button" title="再生位置でクリップを分割 (Cキー)" disabled>✂ 分割</button>
+                <button id="btn-pro-delete-clip" class="btn btn-sm btn-danger-ghost" type="button" title="選択中の音声クリップを削除" disabled>クリップ削除</button>
                 <button id="btn-pro-add-key" class="btn btn-sm btn-surface" type="button" disabled>◆ キー追加</button>
                 <button id="btn-pro-del-key" class="btn btn-sm btn-ghost" type="button" disabled>キー削除</button>
                 <button id="btn-pro-undo" class="btn btn-sm btn-ghost" type="button" disabled>取り消し</button>
@@ -474,6 +481,10 @@
               </div>
 
               <div class="pro-toolbar-right">
+                <div class="pad-mode-toggle marker-style-toggle" role="group" aria-label="クリップ識別表示">
+                  <button class="pad-mode-btn marker-style-btn active" data-marker-style="color" type="button" aria-pressed="true">色分け</button>
+                  <button class="pad-mode-btn marker-style-btn" data-marker-style="shape" type="button" aria-pressed="false">形分け</button>
+                </div>
                 <span id="pro-timecode" class="pro-timecode">0:00.0</span>
                 <button id="btn-pro-snap" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">スナップ</button>
                 <div class="pro-zoom-wrap">
@@ -570,6 +581,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=12"></script>
+  <script type="module" src="js/app.js?v=13"></script>
 </body>
 </html>

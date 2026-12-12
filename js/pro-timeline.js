@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime } from './trajectory.js?v=12';
+import { formatTime, drawTrackShape } from './trajectory.js?v=13';
 
 const RULER_H = 28;
 const AUDIO_H = 54; // 上段：音声波形クリップ
@@ -29,6 +29,7 @@ export class ProTimelineView {
 
     this.pxPerSec = 70; // ズーム倍率（20 〜 240 px/s）
     this.snapEnabled = true;
+    this.markerStyle = 'color'; // 'color' | 'shape'
 
     this.width = 800;
     this.height = 240;
@@ -60,6 +61,10 @@ export class ProTimelineView {
 
   setSnap(enabled) {
     this.snapEnabled = Boolean(enabled);
+  }
+
+  setMarkerStyle(style) {
+    this.markerStyle = style === 'shape' ? 'shape' : 'color';
   }
 
   clearSelectedKeyframe() {
@@ -496,17 +501,28 @@ export class ProTimelineView {
 
       if (!track) continue;
 
+      const visColor = this.markerStyle === 'shape' ? teal : track.color;
+      const shape = this.markerStyle === 'shape' ? (track.shape || 'circle') : 'circle';
+
       // 左端にトラックカラー帯（2段通し）
-      ctx.fillStyle = track.color;
+      ctx.fillStyle = visColor;
       ctx.fillRect(0, top, 3, LANE_H - 1);
+
+      // 形分けモード時はトラック名の左にシェイプアイコンを表示
+      let nameX = 11;
+      if (this.markerStyle === 'shape') {
+        drawTrackShape(ctx, shape, 16, top + 14, 5, visColor, null, 1);
+        nameX = 26;
+      }
 
       // 上段ヘッダー：トラック名・M・L・開始時刻
       ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
       ctx.fillStyle = text1;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      const shortName = track.name.length > 13 ? `${track.name.slice(0, 12)}…` : track.name;
-      ctx.fillText(shortName, 11, top + 8);
+      const maxChars = this.markerStyle === 'shape' ? 11 : 13;
+      const shortName = track.name.length > maxChars ? `${track.name.slice(0, maxChars - 1)}…` : track.name;
+      ctx.fillText(shortName, nameX, top + 8);
 
       ctx.font = '10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
       ctx.fillStyle = text2;
@@ -543,7 +559,7 @@ export class ProTimelineView {
       ctx.fill();
 
       // 上部カラーバー
-      ctx.fillStyle = track.color;
+      ctx.fillStyle = visColor;
       ctx.globalAlpha = track.muted ? 0.25 : 0.85;
       ctx.fillRect(clipX + 1, clipY + 1, clipW - 2, 3.5);
       ctx.globalAlpha = 1;
@@ -557,7 +573,7 @@ export class ProTimelineView {
         const waveMidY = clipY + clipH * 0.56;
         const maxAmp = clipH * 0.36;
         const barStep = clipW / visibleBins;
-        ctx.fillStyle = track.color;
+        ctx.fillStyle = visColor;
         ctx.globalAlpha = track.muted ? 0.14 : (dark ? 0.38 : 0.32);
         for (let b = 0; b < visibleBins; b++) {
           const pk = peaks[Math.min(peaks.length - 1, startBin + b)];
@@ -568,7 +584,7 @@ export class ProTimelineView {
       }
 
       // 両端トリムハンドルの控えめな目印
-      ctx.fillStyle = isSelected ? track.color : lineStrong;
+      ctx.fillStyle = isSelected ? visColor : lineStrong;
       ctx.globalAlpha = 0.55;
       ctx.fillRect(clipX + 2, clipY + 14, 2, clipH - 22);
       ctx.fillRect(clipX + clipW - 4, clipY + 14, 2, clipH - 22);
@@ -576,7 +592,7 @@ export class ProTimelineView {
 
       // クリップ枠線
       this.roundRect(ctx, clipX, clipY, clipW, clipH, 5);
-      ctx.strokeStyle = isSelected ? track.color : lineStrong;
+      ctx.strokeStyle = isSelected ? visColor : lineStrong;
       ctx.lineWidth = isSelected ? 1.5 : 1;
       ctx.stroke();
 
@@ -613,7 +629,7 @@ export class ProTimelineView {
           ctx.beginPath();
           ctx.moveTo(this.timeToX(startTime + pts[0].time), keyY);
           ctx.lineTo(this.timeToX(startTime + pts[pts.length - 1].time), keyY);
-          ctx.strokeStyle = track.color;
+          ctx.strokeStyle = visColor;
           ctx.globalAlpha = 0.7;
           ctx.lineWidth = 2;
           ctx.stroke();
@@ -626,7 +642,7 @@ export class ProTimelineView {
             this.selectedKeyframe &&
             this.selectedKeyframe.trackId === track.id &&
             this.selectedKeyframe.index === k;
-          this.drawDiamond(ctx, kx, keyY, isKeySel ? 6.5 : 5.2, isKeySel ? teal : track.color, isKeySel, dark);
+          this.drawDiamond(ctx, kx, keyY, isKeySel ? 6.5 : 5.2, isKeySel ? violet : visColor, isKeySel, dark);
         }
       }
       ctx.restore();

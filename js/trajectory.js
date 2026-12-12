@@ -32,6 +32,114 @@ export const TRACK_COLORS = [
   '#C98B8B', // 蘇芳
 ];
 
+export const TRACK_SHAPES = [
+  'circle',
+  'triangle',
+  'square',
+  'cross',
+  'diamond',
+  'star',
+];
+
+export const SHAPE_SYMBOLS = {
+  circle: '●',
+  triangle: '▲',
+  square: '■',
+  cross: '✕',
+  diamond: '◆',
+  star: '★',
+};
+
+/**
+ * Canvas 上に指定シェイプ（◯ △ □ ✕ ◇ ☆）を描画する共通ヘルパー
+ */
+export function drawTrackShape(ctx, shape, x, y, r, fillColor, strokeColor, lineWidth = 1.6) {
+  ctx.save();
+  ctx.beginPath();
+  if (shape === 'triangle') {
+    const h = r * 1.15;
+    ctx.moveTo(x, y - h);
+    ctx.lineTo(x + r * 1.05, y + h * 0.72);
+    ctx.lineTo(x - r * 1.05, y + h * 0.72);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  } else if (shape === 'square') {
+    const s = r * 0.9;
+    ctx.rect(x - s, y - s, s * 2, s * 2);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  } else if (shape === 'diamond') {
+    const d = r * 1.15;
+    ctx.moveTo(x, y - d);
+    ctx.lineTo(x + d, y);
+    ctx.lineTo(x, y + d);
+    ctx.lineTo(x - d, y);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  } else if (shape === 'cross') {
+    const c = r * 0.85;
+    ctx.lineCap = 'round';
+    ctx.moveTo(x - c, y - c);
+    ctx.lineTo(x + c, y + c);
+    ctx.moveTo(x + c, y - c);
+    ctx.lineTo(x - c, y + c);
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = Math.max(3.6, r * 0.56);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = fillColor;
+    ctx.lineWidth = Math.max(2.2, r * 0.34);
+    ctx.stroke();
+  } else if (shape === 'star') {
+    const outer = r * 1.2;
+    const inner = r * 0.52;
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+      const rad = i % 2 === 0 ? outer : inner;
+      const px = x + Math.cos(ang) * rad;
+      const py = y + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  } else {
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * 角度を -180 〜 +180 の範囲に正規化する
  */

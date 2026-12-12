@@ -476,6 +476,26 @@ label:focus-visible {
   gap: 8px;
 }
 
+.strip-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.marker-style-toggle .pad-mode-btn {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.track-shape-mark {
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--teal);
+  flex-shrink: 0;
+}
+
 .section-title {
   margin: 0;
   font-size: 13.5px;
