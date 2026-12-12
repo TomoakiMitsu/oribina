@@ -15,7 +15,7 @@ import {
   wrapAngle,
   sphericalToCartesian,
   drawTrackShape,
-} from './trajectory.js?v=13';
+} from './trajectory.js?v=14';
 
 const FOV_DEG = 78;
 

@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime, drawTrackShape } from './trajectory.js?v=13';
+import { formatTime, drawTrackShape } from './trajectory.js?v=14';
 
 const RULER_H = 28;
 const AUDIO_H = 54; // 上段：音声波形クリップ
@@ -218,6 +218,7 @@ export class ProTimelineView {
             e.preventDefault();
             this.canvas.setPointerCapture(e.pointerId);
             this.activePointerId = e.pointerId;
+            if (this.callbacks.onBeforeEdit) this.callbacks.onBeforeEdit();
             track.trajectory.pushUndoSnapshot();
 
             this.selectedKeyframe = { trackId: track.id, index: i };
@@ -253,6 +254,7 @@ export class ProTimelineView {
 
         const edgeZone = Math.min(9, clipW * 0.25);
         if (x <= clipX + edgeZone) {
+          if (this.callbacks.onBeforeEdit) this.callbacks.onBeforeEdit();
           this.drag = {
             type: 'trim-left',
             track,
@@ -262,6 +264,7 @@ export class ProTimelineView {
             startPointerX: x,
           };
         } else if (x >= clipX + clipW - edgeZone) {
+          if (this.callbacks.onBeforeEdit) this.callbacks.onBeforeEdit();
           this.drag = {
             type: 'trim-right',
             track,
@@ -302,6 +305,7 @@ export class ProTimelineView {
       const track = tracks[laneIdx];
       const startTime = track.startTime || 0;
       const localTime = Math.max(0, Math.min(track.duration, this.snapTime(this.xToTime(x) - startTime)));
+      if (this.callbacks.onBeforeEdit) this.callbacks.onBeforeEdit();
       track.trajectory.pushUndoSnapshot();
       const pos = track.trajectory.getPositionAt(localTime);
       track.trajectory.upsertPoint(localTime, pos, 0.06);
@@ -327,6 +331,9 @@ export class ProTimelineView {
         const rawStart = Math.max(0, this.xToTime(x) - this.drag.grabOffsetSec);
         const snapped = this.snapTime(rawStart);
         if (Math.abs(snapped - (this.drag.track.startTime || 0)) > 0.005) {
+          if (!this.drag.moved && this.callbacks.onBeforeEdit) {
+            this.callbacks.onBeforeEdit();
+          }
           this.drag.moved = true;
           this.callbacks.onMoveClipStart(this.drag.track, snapped);
           this.resize();

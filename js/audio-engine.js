@@ -16,7 +16,7 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=13';
+} from './trajectory.js?v=14';
 
 let trackIdCounter = 1;
 
@@ -221,6 +221,133 @@ export class SpatialAudioEngine {
 
     this.listenerYaw = 0;
     this.listenerPitch = 0;
+  }
+
+  /**
+   * 編集全体の Undo 用スナップショットを作成（AudioBuffer は参照共有で軽量）
+   */
+  captureSnapshot() {
+    return this.tracks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      fileName: t.fileName,
+      duration: t.duration,
+      trimStart: t.trimStart ?? 0,
+      trimEnd: t.trimEnd ?? t.duration,
+      startTime: t.startTime ?? 0,
+      audioBuffer: t.audioBuffer,
+      volume: t.volume,
+      muted: t.muted,
+      loop: t.loop,
+      color: t.color,
+      shape: t.shape || 'circle',
+      basePos: { ...t.trajectory.basePos },
+      points: t.trajectory.points.map((p) => ({ ...p })),
+    }));
+  }
+
+  /**
+   * スナップショットから全トラック（クリップ削除・分割・トリム・位置・軌跡）を復元
+   */
+  restoreSnapshot(snapshotTracks) {
+    if (!Array.isArray(snapshotTracks)) return false;
+    const ctx = this.ensureContext();
+    const wasPlaying = this.isPlaying;
+    const nowTime = this.getCurrentTime();
+
+    // 既存トラックのノードを安全に停止・切断
+    for (const old of this.tracks) {
+      this.stopTrackSource(old);
+      try {
+        old.gainNode?.disconnect();
+        old.proximityFilter?.disconnect();
+        old.airFilter?.disconnect();
+        old.elevationFilter?.disconnect();
+        old.pannerNode?.disconnect();
+        old.reverbSendGain?.disconnect();
+      } catch (_) {}
+    }
+
+    this.tracks = [];
+
+    for (const item of snapshotTracks) {
+      if (!item.audioBuffer) continue;
+
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = item.muted ? 0 : item.volume;
+
+      const proximityFilter = ctx.createBiquadFilter();
+      proximityFilter.type = 'lowshelf';
+      proximityFilter.frequency.value = 165;
+
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = 'lowpass';
+      airFilter.frequency.value = 18000;
+      airFilter.Q.value = 0.5;
+
+      const elevationFilter = ctx.createBiquadFilter();
+      elevationFilter.type = 'peaking';
+      elevationFilter.frequency.value = 7600;
+      elevationFilter.Q.value = 1.1;
+
+      const pannerNode = this.createHrtfPanner(ctx);
+      const reverbSendGain = ctx.createGain();
+      reverbSendGain.gain.value = 0.2;
+
+      gainNode.connect(proximityFilter);
+      proximityFilter.connect(airFilter);
+      airFilter.connect(elevationFilter);
+      elevationFilter.connect(pannerNode);
+      pannerNode.connect(this.masterGain);
+      airFilter.connect(reverbSendGain);
+      reverbSendGain.connect(this.roomConvolver);
+
+      const trajectory = new TrajectoryStore(item.basePos);
+      trajectory.points = item.points.map((p) => ({ ...p }));
+
+      const track = {
+        id: item.id,
+        name: item.name,
+        fileName: item.fileName,
+        duration: item.duration,
+        trimStart: item.trimStart,
+        trimEnd: item.trimEnd,
+        startTime: item.startTime,
+        audioBuffer: item.audioBuffer,
+        volume: item.volume,
+        muted: item.muted,
+        loop: item.loop,
+        color: item.color,
+        shape: item.shape,
+        trajectory,
+        gainNode,
+        proximityFilter,
+        airFilter,
+        elevationFilter,
+        pannerNode,
+        reverbSendGain,
+        sourceNode: null,
+        currentPos: trajectory.getPositionAt(0),
+      };
+
+      const lt = this.getTrackTime(track, nowTime);
+      track.currentPos = trajectory.getPositionAt(lt);
+      this.applyTrackPosition(track, track.currentPos);
+      this.tracks.push(track);
+    }
+
+    if (this.tracks.length === 0) {
+      this.pause();
+      this.playbackOffset = 0;
+    } else if (wasPlaying) {
+      const clamped = Math.min(nowTime, this.getTotalDuration());
+      this.playbackOffset = clamped;
+      this.playStartContextTime = ctx.currentTime;
+      for (const t of this.tracks) {
+        this.startTrackSource(t, clamped);
+      }
+    }
+    return true;
   }
 
   /**

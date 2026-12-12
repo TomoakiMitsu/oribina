@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=13';
-import { PlacementPadView } from './placement-view.js?v=13';
-import { SpaceView } from './space-view.js?v=13';
-import { ProTimelineView } from './pro-timeline.js?v=13';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=13';
+import { SpatialAudioEngine } from './audio-engine.js?v=14';
+import { PlacementPadView } from './placement-view.js?v=14';
+import { SpaceView } from './space-view.js?v=14';
+import { ProTimelineView } from './pro-timeline.js?v=14';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=14';
 
 const engine = new SpatialAudioEngine();
 
@@ -24,7 +24,31 @@ const state = {
   isSeeking: false,
   isLoadingFiles: false,
   isPadDragging: false,
+  editHistory: [], // 編集全体のスナップショット履歴（最大40件）
 };
+
+function pushEditHistory() {
+  state.editHistory.push({
+    selectedTrackId: state.selectedTrackId,
+    tracks: engine.captureSnapshot(),
+  });
+  if (state.editHistory.length > 40) {
+    state.editHistory.shift();
+  }
+}
+
+function undoLastEdit() {
+  if (state.editHistory.length === 0) return false;
+  const prev = state.editHistory.pop();
+  proTimeline.clearSelectedKeyframe();
+  engine.restoreSnapshot(prev.tracks);
+  const stillExists = engine.tracks.some((t) => t.id === prev.selectedTrackId);
+  state.selectedTrackId = stillExists
+    ? prev.selectedTrackId
+    : (engine.tracks[0]?.id || null);
+  refreshAllUI();
+  return true;
+}
 
 // DOM 要素参照
 const dom = {
@@ -199,6 +223,9 @@ const proPadView = new PlacementPadView(dom.proPadCanvas, {
   getTrackTime: (track) => engine.getTrackTime(track),
   onSelectTrack: (trackId) => selectTrack(trackId),
   onDragStateChange: (dragging) => {
+    if (dragging) {
+      pushEditHistory();
+    }
     state.isPadDragging = dragging;
     if (!dragging) {
       updateTrajectoryControls();
@@ -215,6 +242,7 @@ const proPadView = new PlacementPadView(dom.proPadCanvas, {
 const proTimeline = new ProTimelineView(dom.proTimelineCanvas, dom.proTimelineScroll, {
   getTracks: () => engine.tracks,
   onSelectTrack: (trackId) => selectTrack(trackId),
+  onBeforeEdit: () => pushEditHistory(),
   onSeek: (timeSec) => {
     engine.seek(timeSec);
     refreshTransportUI();
@@ -570,6 +598,7 @@ function syncPositionInputs(pos) {
 
 function updateTrajectoryControls() {
   const track = getSelectedTrack();
+  const canGlobalUndo = state.editHistory.length > 0;
   if (!track) {
     dom.trajectoryStatus.textContent = '軌跡: 未選択';
     dom.btnUndoTraj.disabled = true;
@@ -579,7 +608,7 @@ function updateTrajectoryControls() {
     dom.btnProExport.disabled = engine.tracks.length === 0;
     dom.btnProAddKey.disabled = true;
     dom.btnProDelKey.disabled = true;
-    dom.btnProUndo.disabled = true;
+    dom.btnProUndo.disabled = !canGlobalUndo;
     dom.btnProClearKeys.disabled = true;
     return;
   }
@@ -598,7 +627,7 @@ function updateTrajectoryControls() {
   dom.btnProDeleteClip.disabled = false;
   dom.btnProExport.disabled = engine.tracks.length === 0;
   dom.btnProAddKey.disabled = false;
-  dom.btnProUndo.disabled = !canUndo;
+  dom.btnProUndo.disabled = !(canGlobalUndo || canUndo);
   dom.btnProClearKeys.disabled = !hasTraj;
 }
 
@@ -691,6 +720,7 @@ function applyManualPositionChange(partial, recordUndo = false) {
   const shouldWriteKeyframe = isPro ? track.trajectory.hasTrajectory() : isRecordMode;
 
   if (recordUndo && (shouldWriteKeyframe || !track.trajectory.hasTrajectory())) {
+    pushEditHistory();
     track.trajectory.pushUndoSnapshot();
   }
 
@@ -783,6 +813,7 @@ dom.proInputStart.addEventListener('change', () => {
   if (!track) return;
   const val = parseFloat(dom.proInputStart.value);
   if (!Number.isFinite(val)) return;
+  pushEditHistory();
   engine.setTrackStartTime(track, Math.max(0, val));
   refreshAllUI();
 });
@@ -811,6 +842,12 @@ function splitSelectedTrackAtPlayhead() {
   const track = getSelectedTrack();
   if (!track) return;
   const now = engine.getCurrentTime();
+  const startTime = track.startTime || 0;
+  const clipDur = engine.getClipDuration(track);
+  const localSplit = now - startTime;
+  if (localSplit <= 0.08 || localSplit >= clipDur - 0.08) return;
+
+  pushEditHistory();
   const created = engine.splitTrackAt(track, now);
   if (created) {
     proTimeline.clearSelectedKeyframe();
@@ -856,6 +893,7 @@ dom.btnProExport.addEventListener('click', async () => {
 dom.btnProAddKey.addEventListener('click', () => {
   const track = getSelectedTrack();
   if (!track) return;
+  pushEditHistory();
   track.trajectory.pushUndoSnapshot();
   const trackTime = engine.getTrackTime(track);
   track.trajectory.upsertPoint(trackTime, track.currentPos, 0.06);
@@ -867,6 +905,7 @@ function deleteSelectedProKeyframe() {
   if (!sel) return;
   const track = engine.tracks.find((t) => t.id === sel.trackId);
   if (!track) return;
+  pushEditHistory();
   if (track.trajectory.removePointAt(sel.index, true)) {
     proTimeline.clearSelectedKeyframe();
     const pos = track.trajectory.getPositionAt(engine.getTrackTime(track));
@@ -876,8 +915,16 @@ function deleteSelectedProKeyframe() {
 }
 
 dom.btnProDelKey.addEventListener('click', deleteSelectedProKeyframe);
-dom.btnProUndo.addEventListener('click', () => dom.btnUndoTraj.click());
+dom.btnProUndo.addEventListener('click', () => {
+  if (!undoLastEdit()) {
+    dom.btnUndoTraj.click();
+  }
+});
 dom.btnProClearKeys.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (track && track.trajectory.hasTrajectory()) {
+    pushEditHistory();
+  }
   proTimeline.clearSelectedKeyframe();
   dom.btnClearTraj.click();
 });
@@ -939,6 +986,7 @@ dom.btnTrackMute.addEventListener('click', () => {
 dom.btnTrackDelete.addEventListener('click', () => {
   const track = getSelectedTrack();
   if (!track) return;
+  pushEditHistory();
   engine.removeTrack(track.id);
   state.selectedTrackId = engine.tracks.length > 0 ? engine.tracks[0].id : null;
   refreshAllUI();
@@ -1098,6 +1146,13 @@ window.addEventListener('keydown', (e) => {
   }
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+  // Cmd/Ctrl + Z で「戻る」(Undo)
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+    e.preventDefault();
+    undoLastEdit();
+    return;
+  }
 
   // Space キーで再生/一時停止、C キーで分割（PC編集ショートカット）
   if (e.code === 'Space' && engine.tracks.length > 0) {
