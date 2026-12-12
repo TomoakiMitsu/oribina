@@ -20,44 +20,68 @@ import {
 let trackIdCounter = 1;
 
 /**
- * 音響空間プリセット定義（お風呂感が出ない吸音室ベースの繊細なチューニング）
+ * 音響空間プリセット定義
+ * - normal: 通常（静かな部屋の自然な初期反射）
+ * - dry: 無反響（残響なし・HRTFのみ）
+ * - bath: 浴室（タイル張りのような豊かな反響）
+ * - futon: 布団の中（狭く柔らかい吸音・高域の優しい籠もりと強い近接感）
  */
 export const ROOM_PRESETS = {
-  chamber: {
-    id: 'chamber',
-    label: '静かな部屋',
+  normal: {
+    id: 'normal',
+    label: '通常',
     decaySec: 0.28,
     wetGain: 0.14,
     preDelayMs: 6,
     dampingHz: 2800,
     proximityBoostDb: 3.0,
-  },
-  intimate: {
-    id: 'intimate',
-    label: '耳元',
-    decaySec: 0.14,
-    wetGain: 0.06,
-    preDelayMs: 3,
-    dampingHz: 2200,
-    proximityBoostDb: 4.0,
-  },
-  canopy: {
-    id: 'canopy',
-    label: '広い天蓋',
-    decaySec: 0.52,
-    wetGain: 0.22,
-    preDelayMs: 11,
-    dampingHz: 3400,
-    proximityBoostDb: 2.2,
+    maxAirHz: 20000,
+    minSend: 0.02,
+    maxSend: 0.34,
+    tailScale: 0.045,
+    earlyScale: 1.0,
   },
   dry: {
     id: 'dry',
-    label: '無響',
+    label: '無反響',
     decaySec: 0.08,
     wetGain: 0.0,
     preDelayMs: 0,
     dampingHz: 2800,
     proximityBoostDb: 2.0,
+    maxAirHz: 20000,
+    minSend: 0.0,
+    maxSend: 0.0,
+    tailScale: 0.0,
+    earlyScale: 0.0,
+  },
+  bath: {
+    id: 'bath',
+    label: '浴室',
+    decaySec: 1.25,
+    wetGain: 0.58,
+    preDelayMs: 12,
+    dampingHz: 6800,
+    proximityBoostDb: 2.5,
+    maxAirHz: 20000,
+    minSend: 0.32,
+    maxSend: 0.72,
+    tailScale: 0.22,
+    earlyScale: 2.2,
+  },
+  futon: {
+    id: 'futon',
+    label: '布団の中',
+    decaySec: 0.11,
+    wetGain: 0.10,
+    preDelayMs: 2,
+    dampingHz: 1100,
+    proximityBoostDb: 5.5,
+    maxAirHz: 3600,
+    minSend: 0.12,
+    maxSend: 0.28,
+    tailScale: 0.035,
+    earlyScale: 0.75,
   },
 };
 
@@ -145,24 +169,27 @@ function createRoomImpulseResponse(ctx, preset) {
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
     const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+    const earlyScale = preset.earlyScale ?? 1.0;
 
     for (const tap of taps) {
       const idx = preDelaySamples + Math.floor((tap.ms / 1000) * sr);
       if (idx > 0 && idx < length) {
-        data[idx] += tap.gain;
+        data[idx] += tap.gain * earlyScale;
       }
     }
 
-    // 拡散残響テールはごく薄く、急峻に減衰させる
+    // 拡散残響テール（プリセットに応じた響きの長さ・質感）
     let lpState = 0;
+    const tailScale = preset.tailScale ?? 0.045;
+    const decayPower = preset.id === 'bath' ? 2.2 : 4.5;
     const tailStart = preDelaySamples + Math.floor(0.014 * sr);
     for (let i = tailStart; i < length; i++) {
       const progress = (i - tailStart) / Math.max(1, length - tailStart);
       const attack = Math.min(1, (i - tailStart) / (sr * 0.018));
-      const decay = Math.pow(1 - progress, 4.5);
+      const decay = Math.pow(1 - progress, decayPower);
       const white = Math.random() * 2 - 1;
       lpState += lpAlpha * (white - lpState);
-      data[i] += lpState * attack * decay * 0.045;
+      data[i] += lpState * attack * decay * tailScale;
     }
   }
 
@@ -182,7 +209,7 @@ export class SpatialAudioEngine {
     /** @type {GainNode | null} */
     this.reverbReturnGain = null;
 
-    this.roomPresetId = 'chamber';
+    this.roomPresetId = 'normal';
     this.masterVolume = 0.85;
     this.isPlaying = false;
     this.playStartContextTime = 0;
@@ -249,7 +276,7 @@ export class SpatialAudioEngine {
   }
 
   applyRoomPreset(presetId) {
-    const preset = ROOM_PRESETS[presetId] || ROOM_PRESETS.chamber;
+    const preset = ROOM_PRESETS[presetId] || ROOM_PRESETS.normal;
     if (!this.ctx || !this.roomConvolver || !this.reverbReturnGain) return;
 
     this.roomConvolver.buffer = createRoomImpulseResponse(this.ctx, preset);
@@ -679,7 +706,7 @@ export class SpatialAudioEngine {
     const frontDot = clamp(nx * o.forwardX + ny * o.forwardY + nz * o.forwardZ, -1, 1);
     const upDot = clamp(nx * o.upX + ny * o.upY + nz * o.upZ, -1, 1);
 
-    const preset = ROOM_PRESETS[this.roomPresetId] || ROOM_PRESETS.chamber;
+    const preset = ROOM_PRESETS[this.roomPresetId] || ROOM_PRESETS.normal;
 
     // 2. 近接効果（0.2m〜0.75m の耳元で低域を温かく持ち上げ、囁きの近さを演出）
     if (track.proximityFilter) {
@@ -688,28 +715,29 @@ export class SpatialAudioEngine {
       track.proximityFilter.gain.setTargetAtTime(boostDb, t, 0.025);
     }
 
-    // 3. 空気吸収（距離）＋ 背面遮蔽（耳介による後ろ側の自然な高域減衰）
+    // 3. 空気吸収（距離）＋ 背面遮蔽 ＋ 空間上限カットオフ（布団の中の柔らかな籠もり感など）
     if (track.airFilter) {
-      // 距離によるカットオフ（0.2m: 20kHz → 2.0m: 約6.4kHz）
       const distNorm = clamp((dist - 0.2) / 1.8, 0, 1);
-      const airCutoff = 20000 * Math.pow(0.32, distNorm);
+      const maxHz = preset.maxAirHz ?? 20000;
+      const airCutoff = maxHz * Math.pow(0.32, distNorm);
 
-      // 背面度合い（frontDot < 0 のとき最大 0.58 倍まで高域を緩やかに落とす）
       const backFactor = frontDot < 0 ? 1 + frontDot * 0.42 : 1;
-      const targetHz = clamp(airCutoff * backFactor, 3200, 20000);
+      const targetHz = clamp(airCutoff * backFactor, 1200, maxHz);
       track.airFilter.frequency.setTargetAtTime(targetHz, t, 0.025);
     }
 
-    // 4. 仰角（上下）のピンナ帯域補正（上方向は7.6kHzをわずかに明るく、下方向は落ち着かせる）
+    // 4. 仰角（上下）のピンナ帯域補正
     if (track.elevationFilter) {
       const elGainDb = upDot * 2.4;
       track.elevationFilter.gain.setTargetAtTime(elGainDb, t, 0.025);
     }
 
-    // 5. Direct-to-Reverb 比の動的制御（耳元ではほぼゼロ、2.0mにかけて控えめに空間の気配を足す）
+    // 5. Direct-to-Reverb 比の動的制御（プリセットごとの最小〜最大センド量）
     if (track.reverbSendGain) {
       const distNorm = clamp((dist - 0.2) / 1.8, 0, 1);
-      const sendLevel = 0.02 + Math.pow(distNorm, 0.9) * 0.32;
+      const minSend = preset.minSend ?? 0.02;
+      const maxSend = preset.maxSend ?? 0.34;
+      const sendLevel = minSend + Math.pow(distNorm, 0.9) * (maxSend - minSend);
       track.reverbSendGain.gain.setTargetAtTime(sendLevel, t, 0.03);
     }
   }
