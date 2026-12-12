@@ -15,7 +15,7 @@ import {
   TRACK_COLORS,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=9';
+} from './trajectory.js?v=10';
 
 let trackIdCounter = 1;
 

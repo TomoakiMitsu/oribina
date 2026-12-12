@@ -7,11 +7,13 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime } from './trajectory.js?v=9';
+import { formatTime } from './trajectory.js?v=10';
 
 const RULER_H = 28;
-const LANE_H = 64;
-const HEADER_W = 164;
+const AUDIO_H = 54; // 上段：音声波形クリップ
+const KEY_H = 36;   // 下段：キーフレーム専用レーン
+const LANE_H = AUDIO_H + KEY_H; // 1トラック合計 90px
+const HEADER_W = 168;
 
 export class ProTimelineView {
   /**
@@ -179,10 +181,10 @@ export class ProTimelineView {
       // 2. 左トラックヘッダー内のクリック（選択・M・L）
       if (x < HEADER_W) {
         this.callbacks.onSelectTrack(track.id);
-        // Mボタン領域 (x: 10..36, y: laneTop+34..54)
-        if (x >= 10 && x <= 36 && y >= laneTop + 34 && y <= laneTop + 56) {
+        // Mボタン領域 (x: 11..35, y: laneTop+28..47)
+        if (x >= 10 && x <= 36 && y >= laneTop + 26 && y <= laneTop + 50) {
           this.callbacks.onToggleMute(track.id);
-        } else if (x >= 42 && x <= 68 && y >= laneTop + 34 && y <= laneTop + 56) {
+        } else if (x >= 40 && x <= 66 && y >= laneTop + 26 && y <= laneTop + 50) {
           this.callbacks.onToggleLoop(track.id);
         }
         return;
@@ -191,35 +193,46 @@ export class ProTimelineView {
       // トラック選択
       this.callbacks.onSelectTrack(track.id);
 
-      // 3. キーフレーム（◆）のヒットテスト（最優先）
-      const keyY = laneTop + LANE_H - 13;
+      // 3. 下段：キーフレーム専用レーン内の操作
+      const keyLaneTop = laneTop + AUDIO_H;
+      const keyY = keyLaneTop + KEY_H * 0.5;
       const pts = track.trajectory.points;
       const startTime = track.startTime || 0;
-      for (let i = 0; i < pts.length; i++) {
-        const kx = this.timeToX(startTime + pts[i].time);
-        if (Math.hypot(x - kx, y - keyY) <= 10) {
-          e.preventDefault();
-          this.canvas.setPointerCapture(e.pointerId);
-          this.activePointerId = e.pointerId;
-          track.trajectory.pushUndoSnapshot();
 
-          this.selectedKeyframe = { trackId: track.id, index: i };
-          this.callbacks.onKeyframeSelectionChange(this.selectedKeyframe);
-          this.callbacks.onSeek(startTime + pts[i].time);
+      if (y >= keyLaneTop) {
+        // キーフレーム（◆）のヒットテスト
+        for (let i = 0; i < pts.length; i++) {
+          const kx = this.timeToX(startTime + pts[i].time);
+          if (Math.hypot(x - kx, y - keyY) <= 11) {
+            e.preventDefault();
+            this.canvas.setPointerCapture(e.pointerId);
+            this.activePointerId = e.pointerId;
+            track.trajectory.pushUndoSnapshot();
 
-          this.drag = {
-            type: 'keyframe',
-            track,
-            index: i,
-          };
-          return;
+            this.selectedKeyframe = { trackId: track.id, index: i };
+            this.callbacks.onKeyframeSelectionChange(this.selectedKeyframe);
+            this.callbacks.onSeek(startTime + pts[i].time);
+
+            this.drag = {
+              type: 'keyframe',
+              track,
+              index: i,
+            };
+            return;
+          }
         }
+
+        // キーフレームレーンの空白クリック → その時刻へシーク
+        this.selectedKeyframe = null;
+        this.callbacks.onKeyframeSelectionChange(null);
+        this.callbacks.onSeek(this.xToTime(x));
+        return;
       }
 
-      // 4. クリップ本体のヒットテスト → ドラッグで開始時刻を移動
+      // 4. 上段：波形クリップ本体のヒットテスト → ドラッグで開始時刻を移動
       const clipX = this.timeToX(startTime);
       const clipW = Math.max(12, track.duration * this.pxPerSec);
-      if (x >= clipX && x <= clipX + clipW && y >= laneTop + 6 && y <= laneTop + LANE_H - 6) {
+      if (x >= clipX && x <= clipX + clipW && y >= laneTop + 5 && y <= keyLaneTop - 4) {
         e.preventDefault();
         this.canvas.setPointerCapture(e.pointerId);
         this.activePointerId = e.pointerId;
@@ -240,6 +253,28 @@ export class ProTimelineView {
       this.selectedKeyframe = null;
       this.callbacks.onKeyframeSelectionChange(null);
       this.callbacks.onSeek(this.xToTime(x));
+    });
+
+    // キーフレームレーンをダブルクリックするとその時刻にキーフレームを追加
+    this.canvas.addEventListener('dblclick', (e) => {
+      const { x, y } = this.getPointerCoords(e);
+      if (x < HEADER_W || y <= RULER_H) return;
+      const tracks = this.callbacks.getTracks();
+      const laneIdx = Math.floor((y - RULER_H) / LANE_H);
+      if (laneIdx < 0 || laneIdx >= tracks.length) return;
+
+      const laneTop = RULER_H + laneIdx * LANE_H;
+      if (y < laneTop + AUDIO_H) return; // 下段キーフレームレーンのみ
+
+      const track = tracks[laneIdx];
+      const startTime = track.startTime || 0;
+      const localTime = Math.max(0, Math.min(track.duration, this.snapTime(this.xToTime(x) - startTime)));
+      track.trajectory.pushUndoSnapshot();
+      const pos = track.trajectory.getPositionAt(localTime);
+      track.trajectory.upsertPoint(localTime, pos, 0.06);
+      this.callbacks.onSelectTrack(track.id);
+      this.callbacks.onSeek(startTime + localTime);
+      this.callbacks.onTrajectoryChanged();
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
@@ -331,85 +366,109 @@ export class ProTimelineView {
       ctx.stroke();
     }
 
-    // 3. トラックレーン描画
+    // 3. トラックレーン描画（上段：波形クリップ ＋ 下段：キーフレーム専用レーン）
     const laneCount = Math.max(2, tracks.length);
     for (let i = 0; i < laneCount; i++) {
       const top = RULER_H + i * LANE_H;
+      const keyLaneTop = top + AUDIO_H;
       const track = tracks[i] || null;
       const isSelected = track && track.id === selectedTrackId;
 
-      // レーン背景
+      // 上段（波形）背景
       if (i % 2 === 1) {
         ctx.fillStyle = bgTrackAlt;
-        ctx.fillRect(HEADER_W, top, w - HEADER_W, LANE_H);
+        ctx.fillRect(HEADER_W, top, w - HEADER_W, AUDIO_H);
       }
       if (isSelected) {
         ctx.fillStyle = dark ? 'rgba(60, 166, 155, 0.06)' : 'rgba(30, 138, 126, 0.05)';
-        ctx.fillRect(HEADER_W, top, w - HEADER_W, LANE_H);
+        ctx.fillRect(HEADER_W, top, w - HEADER_W, AUDIO_H);
       }
 
-      // レーン区切り線
+      // 下段（キーフレーム）背景（上段と視覚的に分離）
+      ctx.fillStyle = dark ? 'rgba(0, 0, 0, 0.22)' : 'rgba(17, 19, 24, 0.025)';
+      ctx.fillRect(HEADER_W, keyLaneTop, w - HEADER_W, KEY_H);
+
+      // 上段・下段の内部区切り線（細線）
       ctx.beginPath();
-      ctx.moveTo(0, top + LANE_H);
-      ctx.lineTo(w, top + LANE_H);
-      ctx.strokeStyle = line;
+      ctx.moveTo(0, keyLaneTop);
+      ctx.lineTo(w, keyLaneTop);
+      ctx.strokeStyle = dark ? 'rgba(255,255,255,0.05)' : 'rgba(17,19,24,0.06)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // 左ヘッダー領域
+      // トラック間の区切り線
+      ctx.beginPath();
+      ctx.moveTo(0, top + LANE_H);
+      ctx.lineTo(w, top + LANE_H);
+      ctx.strokeStyle = lineStrong;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 左ヘッダー領域（上段＋下段）
       ctx.fillStyle = isSelected ? bgHeaderSel : bgHeader;
-      ctx.fillRect(0, top, HEADER_W, LANE_H - 1);
+      ctx.fillRect(0, top, HEADER_W, AUDIO_H - 1);
+      ctx.fillStyle = dark ? '#121519' : '#F8F9FB';
+      ctx.fillRect(0, keyLaneTop, HEADER_W, KEY_H - 1);
 
       if (!track) continue;
 
-      // 左端にトラックカラー帯
+      // 左端にトラックカラー帯（2段通し）
       ctx.fillStyle = track.color;
       ctx.fillRect(0, top, 3, LANE_H - 1);
 
-      // トラック名
+      // 上段ヘッダー：トラック名・M・L・開始時刻
       ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
       ctx.fillStyle = text1;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       const shortName = track.name.length > 13 ? `${track.name.slice(0, 12)}…` : track.name;
-      ctx.fillText(shortName, 11, top + 10);
+      ctx.fillText(shortName, 11, top + 8);
 
-      // 開始時刻表示
       ctx.font = '10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
       ctx.fillStyle = text2;
-      ctx.fillText(`開始 ${formatTime(track.startTime || 0, true)}`, 76, top + 39);
+      ctx.fillText(`開始 ${formatTime(track.startTime || 0, true)}`, 76, top + 33);
 
-      // M (消音) ボタン
-      this.drawMiniButton(ctx, 11, top + 34, 24, 20, 'M', track.muted, '#D95B66', dark);
-      // L (ループ) ボタン
-      this.drawMiniButton(ctx, 41, top + 34, 24, 20, 'L', track.loop, violet, dark);
+      this.drawMiniButton(ctx, 11, top + 28, 24, 19, 'M', track.muted, '#D95B66', dark);
+      this.drawMiniButton(ctx, 41, top + 28, 24, 19, 'L', track.loop, violet, dark);
 
-      // クリップ本体
+      // 下段ヘッダー：キーフレームレーン見出し
+      const pts = track.trajectory.points;
+      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+      ctx.fillStyle = text2;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('◆ 位置キー', 14, keyLaneTop + KEY_H * 0.5);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = pts.length > 0 ? violet : text2;
+      ctx.fillText(pts.length > 0 ? `${pts.length}点` : '固定', HEADER_W - 10, keyLaneTop + KEY_H * 0.5);
+
+      // ========== 上段：音声波形クリップ本体 ==========
       const startTime = track.startTime || 0;
       const clipX = this.timeToX(startTime);
       const clipW = Math.max(12, track.duration * this.pxPerSec);
-      const clipY = top + 6;
-      const clipH = LANE_H - 12;
+      const clipY = top + 5;
+      const clipH = AUDIO_H - 10;
 
       ctx.save();
       this.roundRect(ctx, clipX, clipY, clipW, clipH, 5);
-      ctx.fillStyle = dark ? 'rgba(28, 31, 36, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+      ctx.fillStyle = dark ? 'rgba(28, 31, 36, 0.94)' : 'rgba(255, 255, 255, 0.96)';
       ctx.fill();
 
       // 上部カラーバー
       ctx.fillStyle = track.color;
       ctx.globalAlpha = track.muted ? 0.25 : 0.85;
-      ctx.fillRect(clipX + 1, clipY + 1, clipW - 2, 4);
+      ctx.fillRect(clipX + 1, clipY + 1, clipW - 2, 3.5);
       ctx.globalAlpha = 1;
 
-      // 波形プレビュー
+      // 波形プレビュー（上段いっぱいに見やすく描画）
       const peaks = this.getWaveformPeaks(track.audioBuffer);
       if (peaks) {
-        const waveMidY = clipY + clipH * 0.48;
-        const maxAmp = clipH * 0.3;
+        const waveMidY = clipY + clipH * 0.56;
+        const maxAmp = clipH * 0.36;
         const barStep = clipW / peaks.length;
         ctx.fillStyle = track.color;
-        ctx.globalAlpha = track.muted ? 0.14 : (dark ? 0.34 : 0.28);
+        ctx.globalAlpha = track.muted ? 0.14 : (dark ? 0.38 : 0.32);
         for (let b = 0; b < peaks.length; b++) {
           const bh = Math.max(1.5, peaks[b] * maxAmp * 2);
           ctx.fillRect(clipX + b * barStep, waveMidY - bh * 0.5, Math.max(1, barStep - 0.5), bh);
@@ -429,20 +488,36 @@ export class ProTimelineView {
         ctx.fillStyle = text1;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText(shortName, clipX + 6, clipY + 8);
+        ctx.fillText(shortName, clipX + 6, clipY + 7);
       }
 
-      // キーフレームレーン（クリップ下部に ◆ マーカーと連結ライン）
-      const pts = track.trajectory.points;
-      const keyY = top + LANE_H - 13;
+      // ========== 下段：キーフレーム専用レーン ==========
+      const keyY = keyLaneTop + KEY_H * 0.5;
+      // クリップ時間範囲の薄いガイド帯
+      this.roundRect(ctx, clipX, keyLaneTop + 5, clipW, KEY_H - 10, 4);
+      ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(17, 19, 24, 0.03)';
+      ctx.fill();
+      ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 19, 24, 0.07)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 中央基準線
+      ctx.beginPath();
+      ctx.moveTo(clipX + 4, keyY);
+      ctx.lineTo(clipX + clipW - 4, keyY);
+      ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(17, 19, 24, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
       if (pts.length > 0) {
+        // キーフレーム間を繋ぐ軌跡アクティブバー
         if (pts.length >= 2) {
           ctx.beginPath();
           ctx.moveTo(this.timeToX(startTime + pts[0].time), keyY);
           ctx.lineTo(this.timeToX(startTime + pts[pts.length - 1].time), keyY);
           ctx.strokeStyle = track.color;
-          ctx.globalAlpha = 0.45;
-          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 0.7;
+          ctx.lineWidth = 2;
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
@@ -453,7 +528,7 @@ export class ProTimelineView {
             this.selectedKeyframe &&
             this.selectedKeyframe.trackId === track.id &&
             this.selectedKeyframe.index === k;
-          this.drawDiamond(ctx, kx, keyY, isKeySel ? 5.8 : 4.5, isKeySel ? teal : track.color, isKeySel, dark);
+          this.drawDiamond(ctx, kx, keyY, isKeySel ? 6.5 : 5.2, isKeySel ? teal : track.color, isKeySel, dark);
         }
       }
       ctx.restore();
