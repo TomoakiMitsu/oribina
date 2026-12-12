@@ -329,8 +329,38 @@ export class SpatialAudioEngine {
       throw new Error('端末からファイルデータを読み取れませんでした');
     }
 
+    return this.addAudioArrayBuffer(rawBuffer, file.name);
+  }
+
+  /**
+   * URLからサンプル音声を取得して登録する（起動時の初期サンプル用）
+   */
+  async addAudioFromUrl(url, displayName, fileName = 'sample.mp3') {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`サンプル音源の取得に失敗しました (${res.status})`);
+    }
+    const rawBuffer = await res.arrayBuffer();
+    return this.addAudioArrayBuffer(rawBuffer, fileName, displayName);
+  }
+
+  /**
+   * ArrayBuffer をデコードしてトラックとして登録する共通処理
+   */
+  async addAudioArrayBuffer(rawBuffer, fileName, customDisplayName = null) {
     if (!rawBuffer || rawBuffer.byteLength === 0) {
       throw new Error('ファイルの内容が空でした');
+    }
+
+    const ctx = this.ensureContext();
+    await this.resumeContext(400);
+
+    let decodeCtx = ctx;
+    if (ctx.state === 'suspended') {
+      const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (OfflineCtx) {
+        decodeCtx = new OfflineCtx(1, 1, ctx.sampleRate || 44100);
+      }
     }
 
     let audioBuffer;
@@ -354,7 +384,7 @@ export class SpatialAudioEngine {
     const defaultAzimuths = [0, -60, 60, -120, 120, 180];
     const initAzimuth = defaultAzimuths[index % defaultAzimuths.length];
     const color = TRACK_COLORS[index % TRACK_COLORS.length];
-    const baseName = file.name.replace(/\.[^/.]+$/, '') || file.name;
+    const baseName = customDisplayName || fileName.replace(/\.[^/.]+$/, '') || fileName;
 
     // 1. 個別音量ノード
     const gainNode = ctx.createGain();
@@ -406,7 +436,7 @@ export class SpatialAudioEngine {
     const track = {
       id: `track-${trackIdCounter++}`,
       name: baseName,
-      fileName: file.name,
+      fileName,
       duration: audioBuffer.duration,
       startTime: 0,
       audioBuffer,

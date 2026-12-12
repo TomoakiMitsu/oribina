@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=6';
-import { PlacementPadView } from './placement-view.js?v=6';
-import { SpaceView } from './space-view.js?v=6';
-import { ProTimelineView } from './pro-timeline.js?v=6';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=6';
+import { SpatialAudioEngine } from './audio-engine.js?v=7';
+import { PlacementPadView } from './placement-view.js?v=7';
+import { SpaceView } from './space-view.js?v=7';
+import { ProTimelineView } from './pro-timeline.js?v=7';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=7';
 
 const engine = new SpatialAudioEngine();
 
@@ -1009,3 +1009,21 @@ requestAnimationFrame(() => {
   proTimeline.resize();
   requestAnimationFrame(animationLoop);
 });
+
+// 初期サンプル音源（シャイニングスター / 音楽：魔王魂）を自動読み込み
+(async function loadDefaultSample() {
+  try {
+    const track = await engine.addAudioFromUrl(
+      'assets/maou_14_shining_star.mp3',
+      'シャイニングスター',
+      'maou_14_shining_star.mp3'
+    );
+    if (!state.selectedTrackId) {
+      state.selectedTrackId = track.id;
+    }
+    refreshAllUI();
+  } catch (_) {
+    // 取得に失敗しても手動で音声追加できるよう通常表示へ復帰
+    refreshAllUI();
+  }
+})();

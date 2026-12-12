@@ -470,6 +470,27 @@ label:focus-visible {
   font-size: 12.5px;
 }
 
+.credit-bar {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.credit-bar a,
+.help-credit a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.help-credit {
+  margin: 0 0 14px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
 .track-item {
   display: flex;
   align-items: center;

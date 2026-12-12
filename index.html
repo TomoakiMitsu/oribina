@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <div class="app-shell">
@@ -109,8 +109,11 @@
               </div>
               <div id="track-list" class="track-list" role="listbox" aria-label="読み込み済み音源一覧">
                 <div class="empty-tracks">
-                  端末から音声ファイル（MP3 / WAV / M4A など）を追加してください。
+                  サンプル音源を読み込み中…
                 </div>
+              </div>
+              <div class="credit-bar">
+                サンプル音源：シャイニングスター（音楽：<a href="https://maou.audio/" target="_blank" rel="noopener noreferrer">魔王魂</a>）
               </div>
             </div>
 
@@ -530,6 +533,7 @@
           <li><strong>再生空間モード</strong>：半球グリッドと右下の鳥瞰図で音源の動きを確認できます。「センサー」で端末の向きに連動し、「視点リセット」で正面を合わせられます。</li>
         </ol>
         <p class="help-note">ページを再読み込みすると、読み込んだ音源と編集内容はリセットされます。</p>
+        <p class="help-credit">初期サンプル音源「シャイニングスター」— 音楽：<a href="https://maou.audio/" target="_blank" rel="noopener noreferrer">魔王魂</a></p>
       </div>
       <div class="modal-footer">
         <button id="btn-ok-help" class="btn btn-solid" type="button">閉じる</button>
@@ -537,6 +541,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=6"></script>
+  <script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>
