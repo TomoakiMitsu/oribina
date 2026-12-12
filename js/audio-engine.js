@@ -16,73 +16,81 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=16';
+} from './trajectory.js?v=17';
 
 let trackIdCounter = 1;
 
 /**
- * 音響空間プリセット定義
+ * 音響空間プリセット定義（3Dイメージソース初期反射＋ベルベットノイズ拡散モデル）
  * - normal: 通常（静かな部屋の自然な初期反射）
  * - dry: 無反響（残響なし・HRTFのみ）
- * - bath: 浴室（タイル張りのような豊かな反響）
- * - futon: 布団の中（狭く柔らかい吸音・高域の優しい籠もりと強い近接感）
+ * - bath: 浴室（タイル張りの透明感ある自然な反響・過剰な残響を抑制）
+ * - futon: 布団の中（狭く柔らかい吸音・高域の優しい籠もりと近接感）
  */
 export const ROOM_PRESETS = {
   normal: {
     id: 'normal',
     label: '通常',
-    decaySec: 0.28,
-    wetGain: 0.14,
+    roomDim: [4.2, 2.7, 5.0], // 幅・高さ・奥行き(m)
+    decaySec: 0.32,
+    wetGain: 0.16,
     preDelayMs: 6,
-    dampingHz: 2800,
+    dampingHz: 3200,
     proximityBoostDb: 3.0,
     maxAirHz: 20000,
-    minSend: 0.02,
+    minSend: 0.03,
     maxSend: 0.34,
-    tailScale: 0.045,
-    earlyScale: 1.0,
+    tailScale: 0.055,
+    earlyScale: 0.85,
+    decayPower: 3.8,
   },
   dry: {
     id: 'dry',
     label: '無反響',
+    roomDim: [3.0, 2.4, 3.0],
     decaySec: 0.08,
     wetGain: 0.0,
     preDelayMs: 0,
-    dampingHz: 2800,
+    dampingHz: 3000,
     proximityBoostDb: 2.0,
     maxAirHz: 20000,
     minSend: 0.0,
     maxSend: 0.0,
     tailScale: 0.0,
     earlyScale: 0.0,
+    decayPower: 4.5,
   },
   bath: {
     id: 'bath',
     label: '浴室',
-    decaySec: 1.25,
-    wetGain: 0.58,
-    preDelayMs: 12,
-    dampingHz: 6800,
-    proximityBoostDb: 2.5,
+    roomDim: [2.2, 2.3, 2.6], // 実際の浴室サイズに近い反射間隔
+    decaySec: 0.85,
+    wetGain: 0.28,
+    preDelayMs: 8,
+    dampingHz: 4200,
+    proximityBoostDb: 2.4,
     maxAirHz: 20000,
-    minSend: 0.32,
-    maxSend: 0.72,
-    tailScale: 0.22,
-    earlyScale: 2.2,
+    minSend: 0.14,
+    maxSend: 0.42,
+    tailScale: 0.11,
+    earlyScale: 1.15,
+    decayPower: 2.6,
   },
   futon: {
     id: 'futon',
     label: '布団の中',
-    decaySec: 0.11,
-    wetGain: 0.10,
+    roomDim: [0.9, 0.6, 1.4], // 極めて狭い布空間
+    decaySec: 0.12,
+    wetGain: 0.09,
     preDelayMs: 2,
-    dampingHz: 1100,
-    proximityBoostDb: 5.5,
-    maxAirHz: 3600,
-    minSend: 0.12,
-    maxSend: 0.28,
-    tailScale: 0.035,
-    earlyScale: 0.75,
+    dampingHz: 1400,
+    proximityBoostDb: 5.0,
+    maxAirHz: 4600,
+    minSend: 0.08,
+    maxSend: 0.22,
+    tailScale: 0.03,
+    earlyScale: 0.6,
+    decayPower: 4.8,
   },
 };
 
@@ -136,9 +144,9 @@ function decodeAudioBufferSafe(audioContext, arrayBuffer) {
 }
 
 /**
- * 吸音された静かな部屋・天蓋の繊細な初期反射 IR を生成
- * ConvolverNode.normalize = false 前提で、お風呂のような長い残響を避け、
- * 頭外定位に必要なごく短い初期反射と柔らかな減衰のみを作る
+ * 3Dイメージソース初期反射 ＋ ベルベットノイズ（Velvet Noise）による自然な空間 IR 生成
+ * - ホワイトノイズ由来のざらつき・金属感を排除し、透明感と実在感のある部屋響きを作る
+ * - 120Hz 付近の低域こもりを抑える 1次ハイパス ＋ 高域空気減衰の 2段ローパスを適用
  */
 function createRoomImpulseResponse(ctx, preset) {
   const sr = ctx.sampleRate || 44100;
@@ -146,51 +154,79 @@ function createRoomImpulseResponse(ctx, preset) {
   const length = Math.floor(sr * duration);
   const buffer = ctx.createBuffer(2, length, sr);
 
+  if (preset.wetGain <= 0) return buffer;
+
   const preDelaySamples = Math.floor((preset.preDelayMs / 1000) * sr);
+  const [roomW, roomH, roomD] = preset.roomDim || [4.0, 2.6, 4.8];
+  const speedOfSound = 343.0;
+  const earlyScale = preset.earlyScale ?? 1.0;
+  const tailScale = preset.tailScale ?? 0.05;
+  const decayPower = preset.decayPower ?? 3.5;
 
-  // ごく控えめな左右非対称の初期反射タップ（壁・天井の気配のみ）
-  const earlyTapsL = [
-    { ms: 5.4, gain: 0.14 },
-    { ms: 10.7, gain: -0.10 },
-    { ms: 17.2, gain: 0.07 },
-    { ms: 24.8, gain: -0.045 },
-  ];
-  const earlyTapsR = [
-    { ms: 6.8, gain: -0.13 },
-    { ms: 12.4, gain: 0.095 },
-    { ms: 19.5, gain: -0.065 },
-    { ms: 27.9, gain: 0.04 },
-  ];
-
-  // 簡易1次ローパス係数（高域を早めに落として浴室感を防ぐ）
-  const rc = 1 / (2 * Math.PI * preset.dampingHz);
+  // 簡易2段ローパス & 低域スッキリ用ハイパス係数
   const dt = 1 / sr;
-  const lpAlpha = dt / (rc + dt);
+  const rcLp = 1 / (2 * Math.PI * preset.dampingHz);
+  const lpAlpha = dt / (rcLp + dt);
+  const rcHp = 1 / (2 * Math.PI * 130);
+  const hpAlpha = rcHp / (rcHp + dt);
+
+  // 決定論的な擬似乱数（プリセット切替ごとに質感がブレない）
+  let seed = preset.id === 'bath' ? 1337 : preset.id === 'futon' ? 4242 : 777;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
 
   for (let ch = 0; ch < 2; ch++) {
-    const data = buffer.getChannelData(ch);
-    const taps = ch === 0 ? earlyTapsL : earlyTapsR;
-    const earlyScale = preset.earlyScale ?? 1.0;
+    const raw = new Float32Array(length);
+    const earOffsetX = ch === 0 ? -0.09 : 0.09;
 
-    for (const tap of taps) {
-      const idx = preDelaySamples + Math.floor((tap.ms / 1000) * sr);
-      if (idx > 0 && idx < length) {
-        data[idx] += tap.gain * earlyScale;
+    // 1. 3D イメージソース法による 1次〜2次壁面反射タップ
+    for (let nx = -2; nx <= 2; nx++) {
+      for (let ny = -1; ny <= 2; ny++) {
+        for (let nz = -2; nz <= 2; nz++) {
+          const order = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+          if (order === 0 || order > 2) continue;
+          const dx = nx * roomW + earOffsetX;
+          const dy = ny * roomH;
+          const dz = nz * roomD;
+          const dist = Math.hypot(dx, dy, dz);
+          const delayIdx = preDelaySamples + Math.floor((dist / speedOfSound) * sr);
+          if (delayIdx > 0 && delayIdx < length) {
+            const polarity = ((order + ch) % 2 === 0 ? 1 : -1);
+            const atten = (0.14 * earlyScale) / (1 + dist * 0.65);
+            raw[delayIdx] += polarity * atten;
+          }
+        }
       }
     }
 
-    // 拡散残響テール（プリセットに応じた響きの長さ・質感）
-    let lpState = 0;
-    const tailScale = preset.tailScale ?? 0.045;
-    const decayPower = preset.id === 'bath' ? 2.2 : 4.5;
-    const tailStart = preDelaySamples + Math.floor(0.014 * sr);
-    for (let i = tailStart; i < length; i++) {
-      const progress = (i - tailStart) / Math.max(1, length - tailStart);
-      const attack = Math.min(1, (i - tailStart) / (sr * 0.018));
-      const decay = Math.pow(1 - progress, decayPower);
-      const white = Math.random() * 2 - 1;
-      lpState += lpAlpha * (white - lpState);
-      data[i] += lpState * attack * decay * tailScale;
+    // 2. ベルベットノイズ（疎な±1パルス列）による滑らかで濁りのない後期残響
+    const gridSamples = Math.max(12, Math.floor(sr / 2200)); // 約2200パルス/秒（滑らかさの黄金比）
+    const tailStart = preDelaySamples + Math.floor(0.012 * sr);
+    for (let blockStart = tailStart; blockStart < length; blockStart += gridSamples) {
+      const pulseIdx = blockStart + Math.floor(nextRand() * gridSamples);
+      if (pulseIdx >= length) break;
+      const progress = (pulseIdx - tailStart) / Math.max(1, length - tailStart);
+      const attack = Math.min(1, (pulseIdx - tailStart) / (sr * 0.025));
+      const env = Math.pow(1 - progress, decayPower) * attack;
+      const sign = nextRand() < 0.5 ? 1 : -1;
+      raw[pulseIdx] += sign * env * tailScale * 1.4;
+    }
+
+    // 3. 2段ローパス（高域の自然な空気吸収）＋ ハイパス（低域のこもり除去）
+    const out = buffer.getChannelData(ch);
+    let lp1 = 0;
+    let lp2 = 0;
+    let hpOut = 0;
+    let hpPrevIn = 0;
+    for (let i = 0; i < length; i++) {
+      const x = raw[i];
+      lp1 += lpAlpha * (x - lp1);
+      lp2 += lpAlpha * (lp1 - lp2);
+      hpOut = hpAlpha * (hpOut + lp2 - hpPrevIn);
+      hpPrevIn = lp2;
+      out[i] = hpOut;
     }
   }
 
@@ -211,6 +247,7 @@ export class SpatialAudioEngine {
     this.reverbReturnGain = null;
 
     this.roomPresetId = 'normal';
+    this.roomIntensity = 0.65; // エフェクトの強さ (0.0 〜 1.0, デフォルト65%)
     this.masterVolume = 0.85;
     this.isPlaying = false;
     this.playStartContextTime = 0;
@@ -397,7 +434,21 @@ export class SpatialAudioEngine {
     this.roomPresetId = presetId;
     if (this.ctx) {
       this.applyRoomPreset(presetId);
-      // 近接効果やセンド量を全トラックへ即時反映
+      for (const track of this.tracks) {
+        this.applyTrackPosition(track, track.currentPos);
+      }
+    }
+  }
+
+  /**
+   * 空間エフェクトの強さを設定 (0.0 〜 1.0)
+   */
+  setRoomIntensity(intensity) {
+    this.roomIntensity = clamp(intensity, 0, 1);
+    const preset = ROOM_PRESETS[this.roomPresetId] || ROOM_PRESETS.normal;
+    if (this.ctx && this.reverbReturnGain) {
+      const scaledWet = preset.wetGain * (this.roomIntensity * 1.45);
+      this.reverbReturnGain.gain.setTargetAtTime(scaledWet, this.ctx.currentTime, 0.03);
       for (const track of this.tracks) {
         this.applyTrackPosition(track, track.currentPos);
       }
@@ -409,7 +460,8 @@ export class SpatialAudioEngine {
     if (!this.ctx || !this.roomConvolver || !this.reverbReturnGain) return;
 
     this.roomConvolver.buffer = createRoomImpulseResponse(this.ctx, preset);
-    this.reverbReturnGain.gain.setTargetAtTime(preset.wetGain, this.ctx.currentTime, 0.04);
+    const scaledWet = preset.wetGain * (this.roomIntensity * 1.45);
+    this.reverbReturnGain.gain.setTargetAtTime(scaledWet, this.ctx.currentTime, 0.04);
   }
 
   /**
@@ -925,7 +977,7 @@ export class SpatialAudioEngine {
     roomConvolver.normalize = false;
     roomConvolver.buffer = createRoomImpulseResponse(offlineCtx, preset);
     const reverbReturn = offlineCtx.createGain();
-    reverbReturn.gain.value = preset.wetGain;
+    reverbReturn.gain.value = preset.wetGain * (this.roomIntensity * 1.45);
     roomConvolver.connect(reverbReturn);
     reverbReturn.connect(masterGain);
 
@@ -1209,14 +1261,17 @@ export class SpatialAudioEngine {
       track.proximityFilter.gain.setTargetAtTime(boostDb, t, 0.025);
     }
 
-    // 3. 空気吸収（距離）＋ 背面遮蔽 ＋ 空間上限カットオフ（布団の中の柔らかな籠もり感など）
+    // 3. 空気吸収（距離）＋ 背面遮蔽 ＋ 空間上限カットオフ（布団の中の籠もりも強さに連動）
     if (track.airFilter) {
       const distNorm = clamp((dist - 0.2) / 1.8, 0, 1);
-      const maxHz = preset.maxAirHz ?? 20000;
-      const airCutoff = maxHz * Math.pow(0.32, distNorm);
+      const baseMaxHz = preset.maxAirHz ?? 20000;
+      const effectiveMaxHz = baseMaxHz < 20000
+        ? 20000 - (20000 - baseMaxHz) * this.roomIntensity
+        : 20000;
+      const airCutoff = effectiveMaxHz * Math.pow(0.32, distNorm);
 
       const backFactor = frontDot < 0 ? 1 + frontDot * 0.42 : 1;
-      const targetHz = clamp(airCutoff * backFactor, 1200, maxHz);
+      const targetHz = clamp(airCutoff * backFactor, 1200, effectiveMaxHz);
       track.airFilter.frequency.setTargetAtTime(targetHz, t, 0.025);
     }
 

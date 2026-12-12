@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=16">
+  <link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
   <div class="app-shell">
@@ -290,6 +290,11 @@
                 <button class="room-btn" data-room="bath" type="button" aria-pressed="false">浴室</button>
                 <button class="room-btn" data-room="futon" type="button" aria-pressed="false">布団の中</button>
               </div>
+              <div class="room-intensity-row">
+                <span class="room-intensity-label">強さ</span>
+                <input class="range-input room-intensity-slider" type="range" min="0" max="100" step="1" value="65" aria-label="空間エフェクトの強さ">
+                <span class="room-intensity-val">65%</span>
+              </div>
             </div>
 
             <p class="rack-note">
@@ -317,6 +322,11 @@
                 <button class="room-btn" data-room="dry" type="button" aria-pressed="false">無反響</button>
                 <button class="room-btn" data-room="bath" type="button" aria-pressed="false">浴室</button>
                 <button class="room-btn" data-room="futon" type="button" aria-pressed="false">布団の中</button>
+              </div>
+              <div class="room-intensity-row room-intensity-compact">
+                <span class="room-intensity-label">強さ</span>
+                <input class="range-input room-intensity-slider" type="range" min="0" max="100" step="1" value="65" aria-label="空間エフェクトの強さ">
+                <span class="room-intensity-val">65%</span>
               </div>
             </div>
 
@@ -449,7 +459,14 @@
 
                 <!-- 空間の響き -->
                 <div class="pro-room-wrap">
-                  <span class="field-label">空間の響き</span>
+                  <div class="pro-room-header">
+                    <span class="field-label">空間の響き</span>
+                    <div class="room-intensity-row pro-room-intensity">
+                      <span class="room-intensity-label">強さ</span>
+                      <input class="range-input room-intensity-slider" type="range" min="0" max="100" step="1" value="65" aria-label="Pro空間エフェクトの強さ">
+                      <span class="room-intensity-val">65%</span>
+                    </div>
+                  </div>
                   <div class="room-preset-bar" role="group" aria-label="Pro空間の響き">
                     <button class="room-btn active" data-room="normal" type="button" aria-pressed="true">通常</button>
                     <button class="room-btn" data-room="dry" type="button" aria-pressed="false">無反響</button>
@@ -581,6 +598,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>

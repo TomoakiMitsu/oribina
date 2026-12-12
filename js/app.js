@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=16';
-import { PlacementPadView } from './placement-view.js?v=16';
-import { SpaceView } from './space-view.js?v=16';
-import { ProTimelineView } from './pro-timeline.js?v=16';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=16';
+import { SpatialAudioEngine } from './audio-engine.js?v=17';
+import { PlacementPadView } from './placement-view.js?v=17';
+import { SpaceView } from './space-view.js?v=17';
+import { ProTimelineView } from './pro-timeline.js?v=17';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=17';
 
 const engine = new SpatialAudioEngine();
 
@@ -784,7 +784,7 @@ document.querySelectorAll('.preset-btn').forEach((btn) => {
   });
 });
 
-// 空間の響きプリセット切替（配置モード・再生空間モードで同期）
+// 空間の響きプリセット切替（配置モード・再生空間モード・Pro編集で同期）
 const roomButtons = document.querySelectorAll('.room-btn');
 roomButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -796,6 +796,26 @@ roomButtons.forEach((btn) => {
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     });
+  });
+});
+
+// 空間エフェクトの強さ（0% 〜 100%）調整バー（全モード同期）
+const roomIntensitySliders = document.querySelectorAll('.room-intensity-slider');
+const roomIntensityVals = document.querySelectorAll('.room-intensity-val');
+function syncRoomIntensity(pct) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  engine.setRoomIntensity(clamped / 100);
+  roomIntensitySliders.forEach((s) => {
+    s.value = String(clamped);
+  });
+  roomIntensityVals.forEach((el) => {
+    el.textContent = `${clamped}%`;
+  });
+}
+
+roomIntensitySliders.forEach((slider) => {
+  slider.addEventListener('input', () => {
+    syncRoomIntensity(parseInt(slider.value, 10) || 0);
   });
 });
 

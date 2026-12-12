@@ -1002,6 +1002,58 @@ label:focus-visible {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
+.room-intensity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.room-intensity-label {
+  font-size: 11.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.room-intensity-slider {
+  flex: 1 1 auto;
+  height: 22px;
+}
+
+.room-intensity-val {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+
+.room-intensity-compact {
+  margin-top: 0;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--hud-bg);
+  border: 1px solid var(--line);
+  width: 210px;
+}
+
+.pro-room-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pro-room-header .field-label {
+  margin-bottom: 0;
+}
+
+.pro-room-intensity {
+  margin-top: 0;
+  width: 190px;
+}
+
 @media (prefers-color-scheme: dark) {
   .room-preset-bar {
     background: var(--bg-0);
