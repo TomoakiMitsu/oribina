@@ -13,7 +13,7 @@ import {
   DEFAULT_MAX_DISTANCE,
   clamp,
   wrapAngle,
-} from './trajectory.js';
+} from './trajectory.js?v=9';
 
 const TILT_RAD = 34 * DEG_TO_RAD;
 const SIN_TILT = Math.sin(TILT_RAD);

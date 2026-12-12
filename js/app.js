@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=8';
-import { PlacementPadView } from './placement-view.js?v=8';
-import { SpaceView } from './space-view.js?v=8';
-import { ProTimelineView } from './pro-timeline.js?v=8';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=8';
+import { SpatialAudioEngine } from './audio-engine.js?v=9';
+import { PlacementPadView } from './placement-view.js?v=9';
+import { SpaceView } from './space-view.js?v=9';
+import { ProTimelineView } from './pro-timeline.js?v=9';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=9';
 
 const engine = new SpatialAudioEngine();
 

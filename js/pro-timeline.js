@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime } from './trajectory.js';
+import { formatTime } from './trajectory.js?v=9';
 
 const RULER_H = 28;
 const LANE_H = 64;
