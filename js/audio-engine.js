@@ -408,6 +408,7 @@ export class SpatialAudioEngine {
       name: baseName,
       fileName: file.name,
       duration: audioBuffer.duration,
+      startTime: 0,
       audioBuffer,
       volume: 1.0,
       muted: false,
@@ -471,11 +472,22 @@ export class SpatialAudioEngine {
     const duration = track.duration;
     if (duration <= 0) return;
 
-    let offset = globalTime;
-    if (track.loop) {
-      offset = ((globalTime % duration) + duration) % duration;
-    } else if (offset >= duration) {
+    const startTime = Math.max(0, track.startTime || 0);
+    const localTime = globalTime - startTime;
+
+    let when = this.ctx.currentTime;
+    let offset = 0;
+
+    if (localTime < 0) {
+      // タイムライン上でまだ開始時刻前：遅延スケジュール再生
+      when = this.ctx.currentTime + (-localTime);
+      offset = 0;
+    } else if (track.loop) {
+      offset = ((localTime % duration) + duration) % duration;
+    } else if (localTime >= duration) {
       return;
+    } else {
+      offset = localTime;
     }
 
     const source = this.ctx.createBufferSource();
@@ -492,7 +504,7 @@ export class SpatialAudioEngine {
     };
 
     try {
-      source.start(0, offset);
+      source.start(when, offset);
       track.sourceNode = source;
     } catch (_) {
       track.sourceNode = null;
@@ -552,7 +564,17 @@ export class SpatialAudioEngine {
 
   getTotalDuration() {
     if (this.tracks.length === 0) return 0;
-    return this.tracks.reduce((max, t) => Math.max(max, t.duration), 0);
+    return this.tracks.reduce(
+      (max, t) => Math.max(max, (t.startTime || 0) + t.duration),
+      0
+    );
+  }
+
+  setTrackStartTime(track, startTimeSec) {
+    track.startTime = Math.max(0, Math.round(startTimeSec * 100) / 100);
+    if (this.isPlaying) {
+      this.startTrackSource(track, this.getCurrentTime());
+    }
   }
 
   getCurrentTime() {
@@ -578,10 +600,12 @@ export class SpatialAudioEngine {
 
   getTrackTime(track, globalTime = this.getCurrentTime()) {
     if (track.duration <= 0) return 0;
+    const localTime = globalTime - (track.startTime || 0);
+    if (localTime <= 0) return 0;
     if (track.loop) {
-      return ((globalTime % track.duration) + track.duration) % track.duration;
+      return ((localTime % track.duration) + track.duration) % track.duration;
     }
-    return Math.min(globalTime, track.duration);
+    return Math.min(localTime, track.duration);
   }
 
   async play() {

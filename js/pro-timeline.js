@@ -1,0 +1,584 @@
+/**
+ * pro-timeline.js
+ * Premiere Pro 風マルチトラック立体音響タイムライン（PC大画面向け）
+ * - ルーラー（時間目盛り）＆ 再生ヘッドのスクラブ
+ * - 複数トラックのクリップ配置（波形プレビュー＋左右ドラッグで開始時刻変更）
+ * - クリップ上のキーフレーム（◆）表示・選択・左右ドラッグ移動
+ * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
+ */
+
+import { formatTime } from './trajectory.js';
+
+const RULER_H = 28;
+const LANE_H = 64;
+const HEADER_W = 164;
+
+export class ProTimelineView {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {HTMLElement} scrollContainer
+   * @param {object} callbacks
+   */
+  constructor(canvas, scrollContainer, callbacks) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.scrollContainer = scrollContainer;
+    this.callbacks = callbacks;
+
+    this.pxPerSec = 70; // ズーム倍率（20 〜 240 px/s）
+    this.snapEnabled = true;
+
+    this.width = 800;
+    this.height = 240;
+
+    // 選択中キーフレーム { trackId, index }
+    this.selectedKeyframe = null;
+
+    // ドラッグ操作状態
+    this.drag = null; // { type: 'scrub'|'clip'|'keyframe', ... }
+    this.activePointerId = null;
+
+    // 波形ピークキャッシュ（WeakMap<AudioBuffer, Float32Array>）
+    this.waveformCache = new WeakMap();
+
+    this.colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    this.isDark = this.colorSchemeQuery.matches;
+    this.colorSchemeQuery.addEventListener('change', (e) => {
+      this.isDark = e.matches;
+    });
+
+    this.bindEvents();
+    this.resize();
+  }
+
+  setZoom(pxPerSec) {
+    this.pxPerSec = Math.max(20, Math.min(240, Math.round(pxPerSec)));
+    this.resize();
+  }
+
+  setSnap(enabled) {
+    this.snapEnabled = Boolean(enabled);
+  }
+
+  clearSelectedKeyframe() {
+    this.selectedKeyframe = null;
+    this.callbacks.onKeyframeSelectionChange(null);
+  }
+
+  /**
+   * タイムラインの総表示長（秒）
+   */
+  getTimelineDuration() {
+    const tracks = this.callbacks.getTracks();
+    const contentEnd = tracks.reduce(
+      (max, t) => Math.max(max, (t.startTime || 0) + t.duration),
+      0
+    );
+    return Math.max(20, Math.ceil(contentEnd + 8));
+  }
+
+  resize() {
+    const tracks = this.callbacks.getTracks();
+    const rect = this.scrollContainer.getBoundingClientRect();
+    const minW = Math.max(600, rect.width || 800);
+    const neededW = Math.ceil(HEADER_W + this.getTimelineDuration() * this.pxPerSec + 60);
+    const w = Math.max(minW, neededW);
+
+    const minH = Math.max(180, (rect.height || 220) - 2);
+    const neededH = RULER_H + Math.max(2, tracks.length) * LANE_H + 16;
+    const h = Math.max(minH, neededH);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.width !== w || this.height !== h || this.canvas.width !== Math.round(w * dpr)) {
+      this.width = w;
+      this.height = h;
+      this.canvas.style.width = `${w}px`;
+      this.canvas.style.height = `${h}px`;
+      this.canvas.width = Math.round(w * dpr);
+      this.canvas.height = Math.round(h * dpr);
+    }
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  timeToX(timeSec) {
+    return HEADER_W + timeSec * this.pxPerSec;
+  }
+
+  xToTime(x) {
+    return Math.max(0, (x - HEADER_W) / this.pxPerSec);
+  }
+
+  snapTime(t) {
+    if (!this.snapEnabled) return Math.max(0, Math.round(t * 100) / 100);
+    const step = this.pxPerSec >= 100 ? 0.25 : this.pxPerSec >= 50 ? 0.5 : 1.0;
+    return Math.max(0, Math.round(t / step) * step);
+  }
+
+  /**
+   * AudioBuffer から簡易波形ピーク配列（240本）を生成してキャッシュ
+   */
+  getWaveformPeaks(audioBuffer) {
+    if (!audioBuffer) return null;
+    const cached = this.waveformCache.get(audioBuffer);
+    if (cached) return cached;
+
+    const bins = 240;
+    const peaks = new Float32Array(bins);
+    const data = audioBuffer.getChannelData(0);
+    const step = Math.max(1, Math.floor(data.length / bins));
+
+    for (let i = 0; i < bins; i++) {
+      let maxVal = 0;
+      const start = i * step;
+      const end = Math.min(data.length, start + step);
+      const stride = Math.max(1, Math.floor((end - start) / 40));
+      for (let j = start; j < end; j += stride) {
+        const a = Math.abs(data[j]);
+        if (a > maxVal) maxVal = a;
+      }
+      peaks[i] = maxVal;
+    }
+    this.waveformCache.set(audioBuffer, peaks);
+    return peaks;
+  }
+
+  getPointerCoords(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  }
+
+  bindEvents() {
+    this.canvas.addEventListener('pointerdown', (e) => {
+      const { x, y } = this.getPointerCoords(e);
+      const tracks = this.callbacks.getTracks();
+
+      // 1. ルーラー領域 → 再生ヘッドスクラブ
+      if (y <= RULER_H && x >= HEADER_W) {
+        e.preventDefault();
+        this.canvas.setPointerCapture(e.pointerId);
+        this.activePointerId = e.pointerId;
+        this.drag = { type: 'scrub' };
+        this.callbacks.onSeek(this.xToTime(x));
+        return;
+      }
+
+      const laneIdx = Math.floor((y - RULER_H) / LANE_H);
+      if (laneIdx < 0 || laneIdx >= tracks.length) {
+        if (x >= HEADER_W) {
+          this.callbacks.onSeek(this.xToTime(x));
+        }
+        return;
+      }
+
+      const track = tracks[laneIdx];
+      const laneTop = RULER_H + laneIdx * LANE_H;
+
+      // 2. 左トラックヘッダー内のクリック（選択・M・L）
+      if (x < HEADER_W) {
+        this.callbacks.onSelectTrack(track.id);
+        // Mボタン領域 (x: 10..36, y: laneTop+34..54)
+        if (x >= 10 && x <= 36 && y >= laneTop + 34 && y <= laneTop + 56) {
+          this.callbacks.onToggleMute(track.id);
+        } else if (x >= 42 && x <= 68 && y >= laneTop + 34 && y <= laneTop + 56) {
+          this.callbacks.onToggleLoop(track.id);
+        }
+        return;
+      }
+
+      // トラック選択
+      this.callbacks.onSelectTrack(track.id);
+
+      // 3. キーフレーム（◆）のヒットテスト（最優先）
+      const keyY = laneTop + LANE_H - 13;
+      const pts = track.trajectory.points;
+      const startTime = track.startTime || 0;
+      for (let i = 0; i < pts.length; i++) {
+        const kx = this.timeToX(startTime + pts[i].time);
+        if (Math.hypot(x - kx, y - keyY) <= 10) {
+          e.preventDefault();
+          this.canvas.setPointerCapture(e.pointerId);
+          this.activePointerId = e.pointerId;
+          track.trajectory.pushUndoSnapshot();
+
+          this.selectedKeyframe = { trackId: track.id, index: i };
+          this.callbacks.onKeyframeSelectionChange(this.selectedKeyframe);
+          this.callbacks.onSeek(startTime + pts[i].time);
+
+          this.drag = {
+            type: 'keyframe',
+            track,
+            index: i,
+          };
+          return;
+        }
+      }
+
+      // 4. クリップ本体のヒットテスト → ドラッグで開始時刻を移動
+      const clipX = this.timeToX(startTime);
+      const clipW = Math.max(12, track.duration * this.pxPerSec);
+      if (x >= clipX && x <= clipX + clipW && y >= laneTop + 6 && y <= laneTop + LANE_H - 6) {
+        e.preventDefault();
+        this.canvas.setPointerCapture(e.pointerId);
+        this.activePointerId = e.pointerId;
+        this.selectedKeyframe = null;
+        this.callbacks.onKeyframeSelectionChange(null);
+
+        this.drag = {
+          type: 'clip',
+          track,
+          grabOffsetSec: this.xToTime(x) - startTime,
+          moved: false,
+          clickTime: this.xToTime(x),
+        };
+        return;
+      }
+
+      // 5. 空白エリアクリック → 再生ヘッド移動
+      this.selectedKeyframe = null;
+      this.callbacks.onKeyframeSelectionChange(null);
+      this.callbacks.onSeek(this.xToTime(x));
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.drag || e.pointerId !== this.activePointerId) return;
+      e.preventDefault();
+      const { x } = this.getPointerCoords(e);
+
+      if (this.drag.type === 'scrub') {
+        this.callbacks.onSeek(this.xToTime(x));
+      } else if (this.drag.type === 'clip') {
+        const rawStart = Math.max(0, this.xToTime(x) - this.drag.grabOffsetSec);
+        const snapped = this.snapTime(rawStart);
+        if (Math.abs(snapped - (this.drag.track.startTime || 0)) > 0.005) {
+          this.drag.moved = true;
+          this.callbacks.onMoveClipStart(this.drag.track, snapped);
+          this.resize();
+        }
+      } else if (this.drag.type === 'keyframe') {
+        const { track } = this.drag;
+        const startTime = track.startTime || 0;
+        const rawLocal = this.xToTime(x) - startTime;
+        const clamped = Math.max(0, Math.min(track.duration, this.snapTime(rawLocal)));
+        const newIdx = track.trajectory.movePointTime(this.drag.index, clamped);
+        if (newIdx !== -1) {
+          this.drag.index = newIdx;
+          this.selectedKeyframe = { trackId: track.id, index: newIdx };
+          this.callbacks.onKeyframeSelectionChange(this.selectedKeyframe);
+          this.callbacks.onSeek(startTime + clamped);
+          this.callbacks.onTrajectoryChanged();
+        }
+      }
+    });
+
+    const endDrag = (e) => {
+      if (!this.drag || (e && e.pointerId !== this.activePointerId)) return;
+      // クリップをドラッグせずクリックしただけの場合はその時刻へシーク
+      if (this.drag.type === 'clip' && !this.drag.moved) {
+        this.callbacks.onSeek(this.drag.clickTime);
+      }
+      this.drag = null;
+      this.activePointerId = null;
+    };
+
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
+  }
+
+  /**
+   * 毎フレーム描画
+   */
+  render(tracks, selectedTrackId, currentTime) {
+    this.resize();
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+    const dark = this.isDark;
+
+    const bgTrack = dark ? '#101215' : '#F4F5F7';
+    const bgTrackAlt = dark ? '#13161A' : '#ECEEF2';
+    const bgHeader = dark ? '#16191E' : '#FFFFFF';
+    const bgHeaderSel = dark ? '#1F242C' : '#EBF2F1';
+    const bgRuler = dark ? '#14171B' : '#FFFFFF';
+    const line = dark ? 'rgba(255,255,255,0.08)' : 'rgba(17,19,24,0.09)';
+    const lineStrong = dark ? 'rgba(255,255,255,0.16)' : 'rgba(17,19,24,0.18)';
+    const text1 = dark ? '#EDEDEF' : '#141518';
+    const text2 = dark ? '#9A9EA6' : '#5A5E69';
+    const violet = dark ? '#8A7BC2' : '#6D5CAE';
+    const teal = dark ? '#3CA69B' : '#1E8A7E';
+
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. 背景
+    ctx.fillStyle = bgTrack;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. タイムグリッド線（背景）
+    const totalSec = this.getTimelineDuration();
+    const majorStep = this.pxPerSec >= 90 ? 1 : this.pxPerSec >= 40 ? 2 : 5;
+    const minorStep = majorStep / 2;
+
+    for (let s = 0; s <= totalSec; s += minorStep) {
+      const gx = this.timeToX(s);
+      const isMajor = Math.abs(s % majorStep) < 1e-4;
+      ctx.beginPath();
+      ctx.moveTo(gx, RULER_H);
+      ctx.lineTo(gx, h);
+      ctx.strokeStyle = isMajor ? line : (dark ? 'rgba(255,255,255,0.035)' : 'rgba(17,19,24,0.04)');
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 3. トラックレーン描画
+    const laneCount = Math.max(2, tracks.length);
+    for (let i = 0; i < laneCount; i++) {
+      const top = RULER_H + i * LANE_H;
+      const track = tracks[i] || null;
+      const isSelected = track && track.id === selectedTrackId;
+
+      // レーン背景
+      if (i % 2 === 1) {
+        ctx.fillStyle = bgTrackAlt;
+        ctx.fillRect(HEADER_W, top, w - HEADER_W, LANE_H);
+      }
+      if (isSelected) {
+        ctx.fillStyle = dark ? 'rgba(60, 166, 155, 0.06)' : 'rgba(30, 138, 126, 0.05)';
+        ctx.fillRect(HEADER_W, top, w - HEADER_W, LANE_H);
+      }
+
+      // レーン区切り線
+      ctx.beginPath();
+      ctx.moveTo(0, top + LANE_H);
+      ctx.lineTo(w, top + LANE_H);
+      ctx.strokeStyle = line;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 左ヘッダー領域
+      ctx.fillStyle = isSelected ? bgHeaderSel : bgHeader;
+      ctx.fillRect(0, top, HEADER_W, LANE_H - 1);
+
+      if (!track) continue;
+
+      // 左端にトラックカラー帯
+      ctx.fillStyle = track.color;
+      ctx.fillRect(0, top, 3, LANE_H - 1);
+
+      // トラック名
+      ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+      ctx.fillStyle = text1;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      const shortName = track.name.length > 13 ? `${track.name.slice(0, 12)}…` : track.name;
+      ctx.fillText(shortName, 11, top + 10);
+
+      // 開始時刻表示
+      ctx.font = '10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+      ctx.fillStyle = text2;
+      ctx.fillText(`開始 ${formatTime(track.startTime || 0, true)}`, 76, top + 39);
+
+      // M (消音) ボタン
+      this.drawMiniButton(ctx, 11, top + 34, 24, 20, 'M', track.muted, '#D95B66', dark);
+      // L (ループ) ボタン
+      this.drawMiniButton(ctx, 41, top + 34, 24, 20, 'L', track.loop, violet, dark);
+
+      // クリップ本体
+      const startTime = track.startTime || 0;
+      const clipX = this.timeToX(startTime);
+      const clipW = Math.max(12, track.duration * this.pxPerSec);
+      const clipY = top + 6;
+      const clipH = LANE_H - 12;
+
+      ctx.save();
+      this.roundRect(ctx, clipX, clipY, clipW, clipH, 5);
+      ctx.fillStyle = dark ? 'rgba(28, 31, 36, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+      ctx.fill();
+
+      // 上部カラーバー
+      ctx.fillStyle = track.color;
+      ctx.globalAlpha = track.muted ? 0.25 : 0.85;
+      ctx.fillRect(clipX + 1, clipY + 1, clipW - 2, 4);
+      ctx.globalAlpha = 1;
+
+      // 波形プレビュー
+      const peaks = this.getWaveformPeaks(track.audioBuffer);
+      if (peaks) {
+        const waveMidY = clipY + clipH * 0.48;
+        const maxAmp = clipH * 0.3;
+        const barStep = clipW / peaks.length;
+        ctx.fillStyle = track.color;
+        ctx.globalAlpha = track.muted ? 0.14 : (dark ? 0.34 : 0.28);
+        for (let b = 0; b < peaks.length; b++) {
+          const bh = Math.max(1.5, peaks[b] * maxAmp * 2);
+          ctx.fillRect(clipX + b * barStep, waveMidY - bh * 0.5, Math.max(1, barStep - 0.5), bh);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // クリップ枠線
+      this.roundRect(ctx, clipX, clipY, clipW, clipH, 5);
+      ctx.strokeStyle = isSelected ? track.color : lineStrong;
+      ctx.lineWidth = isSelected ? 1.5 : 1;
+      ctx.stroke();
+
+      // クリップ内タイトル
+      if (clipW > 46) {
+        ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+        ctx.fillStyle = text1;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(shortName, clipX + 6, clipY + 8);
+      }
+
+      // キーフレームレーン（クリップ下部に ◆ マーカーと連結ライン）
+      const pts = track.trajectory.points;
+      const keyY = top + LANE_H - 13;
+      if (pts.length > 0) {
+        if (pts.length >= 2) {
+          ctx.beginPath();
+          ctx.moveTo(this.timeToX(startTime + pts[0].time), keyY);
+          ctx.lineTo(this.timeToX(startTime + pts[pts.length - 1].time), keyY);
+          ctx.strokeStyle = track.color;
+          ctx.globalAlpha = 0.45;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        for (let k = 0; k < pts.length; k++) {
+          const kx = this.timeToX(startTime + pts[k].time);
+          const isKeySel =
+            this.selectedKeyframe &&
+            this.selectedKeyframe.trackId === track.id &&
+            this.selectedKeyframe.index === k;
+          this.drawDiamond(ctx, kx, keyY, isKeySel ? 5.8 : 4.5, isKeySel ? teal : track.color, isKeySel, dark);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 空ガイド
+    if (tracks.length === 0) {
+      ctx.font = '13px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+      ctx.fillStyle = text2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('「＋ 音声を追加」から音源を読み込むと、タイムラインにトラックが並びます', HEADER_W + (w - HEADER_W) * 0.4, RULER_H + LANE_H);
+    }
+
+    // 4. ルーラー描画（最前面）
+    ctx.fillStyle = bgRuler;
+    ctx.fillRect(0, 0, w, RULER_H);
+    ctx.beginPath();
+    ctx.moveTo(0, RULER_H);
+    ctx.lineTo(w, RULER_H);
+    ctx.strokeStyle = lineStrong;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 左上コーナーラベル
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+    ctx.fillStyle = text2;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('トラック', 12, RULER_H * 0.5);
+
+    // ルーラー目盛り
+    ctx.font = '10.5px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let s = 0; s <= totalSec; s += minorStep) {
+      const gx = this.timeToX(s);
+      const isMajor = Math.abs(s % majorStep) < 1e-4;
+      ctx.beginPath();
+      ctx.moveTo(gx, isMajor ? 14 : 20);
+      ctx.lineTo(gx, RULER_H);
+      ctx.strokeStyle = isMajor ? lineStrong : line;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      if (isMajor) {
+        ctx.fillStyle = text2;
+        ctx.fillText(formatTime(s), gx + 3, 4);
+      }
+    }
+
+    // ヘッダー境界縦線
+    ctx.beginPath();
+    ctx.moveTo(HEADER_W, 0);
+    ctx.lineTo(HEADER_W, h);
+    ctx.strokeStyle = lineStrong;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 5. 再生ヘッド（Playhead）
+    const playX = this.timeToX(currentTime);
+    if (playX >= HEADER_W) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(playX, 0);
+      ctx.lineTo(playX, h);
+      ctx.strokeStyle = violet;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // ルーラー上部のヘッドハンドル
+      ctx.fillStyle = violet;
+      ctx.beginPath();
+      ctx.moveTo(playX - 6, 0);
+      ctx.lineTo(playX + 6, 0);
+      ctx.lineTo(playX + 6, 9);
+      ctx.lineTo(playX, 15);
+      ctx.lineTo(playX - 6, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  drawMiniButton(ctx, x, y, w, h, label, active, activeColor, dark) {
+    ctx.save();
+    this.roundRect(ctx, x, y, w, h, 4);
+    ctx.fillStyle = active ? activeColor : (dark ? '#252930' : '#E3E4E9');
+    ctx.fill();
+    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+    ctx.fillStyle = active ? '#FFFFFF' : (dark ? '#9A9EA6' : '#5A5E69');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w * 0.5, y + h * 0.5 + 0.5);
+    ctx.restore();
+  }
+
+  drawDiamond(ctx, x, y, r, color, selected, dark) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = selected ? (dark ? '#FFFFFF' : '#141518') : (dark ? '#0D0E10' : '#FFFFFF');
+    ctx.lineWidth = selected ? 1.8 : 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+}

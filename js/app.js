@@ -7,10 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=5';
-import { PlacementPadView } from './placement-view.js?v=5';
-import { SpaceView } from './space-view.js?v=5';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=5';
+import { SpatialAudioEngine } from './audio-engine.js?v=6';
+import { PlacementPadView } from './placement-view.js?v=6';
+import { SpaceView } from './space-view.js?v=6';
+import { ProTimelineView } from './pro-timeline.js?v=6';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=6';
 
 const engine = new SpatialAudioEngine();
 
@@ -28,8 +29,10 @@ const state = {
 const dom = {
   tabPlacement: document.getElementById('tab-placement'),
   tabSpace: document.getElementById('tab-space'),
+  tabPro: document.getElementById('tab-pro'),
   viewPlacement: document.getElementById('view-placement'),
   viewSpace: document.getElementById('view-space'),
+  viewPro: document.getElementById('view-pro'),
 
   fileInput: document.getElementById('audio-file-input'),
   btnAddAudio: document.getElementById('btn-add-audio'),
@@ -95,6 +98,41 @@ const dom = {
   helpModal: document.getElementById('help-modal'),
   btnCloseHelp: document.getElementById('btn-close-help'),
   btnOkHelp: document.getElementById('btn-ok-help'),
+
+  // Pro編集モード DOM
+  proPadCanvas: document.getElementById('pro-pad-canvas'),
+  btnProListen: document.getElementById('btn-pro-listen'),
+  btnProRecord: document.getElementById('btn-pro-record'),
+  btnPro2d: document.getElementById('btn-pro-2d'),
+  btnPro3d: document.getElementById('btn-pro-3d'),
+  proReadoutAz: document.getElementById('pro-readout-az'),
+  proReadoutEl: document.getElementById('pro-readout-el'),
+  proReadoutDist: document.getElementById('pro-readout-dist'),
+
+  proInspector: document.getElementById('pro-inspector'),
+  btnProDeleteTrack: document.getElementById('btn-pro-delete-track'),
+  proInputName: document.getElementById('pro-input-name'),
+  proInputStart: document.getElementById('pro-input-start'),
+  proSliderVol: document.getElementById('pro-slider-vol'),
+  proValVol: document.getElementById('pro-val-vol'),
+  proSliderAz: document.getElementById('pro-slider-az'),
+  proValAz: document.getElementById('pro-val-az'),
+  proSliderEl: document.getElementById('pro-slider-el'),
+  proValEl: document.getElementById('pro-val-el'),
+  proSliderDist: document.getElementById('pro-slider-dist'),
+  proValDist: document.getElementById('pro-val-dist'),
+
+  btnProAddKey: document.getElementById('btn-pro-add-key'),
+  btnProDelKey: document.getElementById('btn-pro-del-key'),
+  btnProUndo: document.getElementById('btn-pro-undo'),
+  btnProClearKeys: document.getElementById('btn-pro-clear-keys'),
+  proTimecode: document.getElementById('pro-timecode'),
+  btnProSnap: document.getElementById('btn-pro-snap'),
+  btnProZoomOut: document.getElementById('btn-pro-zoom-out'),
+  btnProZoomIn: document.getElementById('btn-pro-zoom-in'),
+  proZoomSlider: document.getElementById('pro-zoom-slider'),
+  proTimelineScroll: document.getElementById('pro-timeline-scroll'),
+  proTimelineCanvas: document.getElementById('pro-timeline-canvas'),
 };
 
 function getSelectedTrack() {
@@ -145,27 +183,94 @@ const spaceView = new SpaceView(dom.spaceCanvas, {
   },
 });
 
+const proPadView = new PlacementPadView(dom.proPadCanvas, {
+  getTracks: () => engine.tracks,
+  getSelectedTrack: () => getSelectedTrack(),
+  isPlaying: () => engine.isPlaying,
+  getPadMode: () => state.padMode,
+  getTrackTime: (track) => engine.getTrackTime(track),
+  onSelectTrack: (trackId) => selectTrack(trackId),
+  onDragStateChange: (dragging, recording) => {
+    state.isPadDragging = dragging;
+    dom.recBadge.classList.toggle('hidden', !recording);
+    if (!dragging) {
+      updateTrajectoryControls();
+      renderTrackList();
+    }
+  },
+  onPositionEdited: (track, pos) => {
+    engine.applyTrackPosition(track, pos);
+    syncPositionInputs(pos);
+    updateTrajectoryControls();
+  },
+});
+
+const proTimeline = new ProTimelineView(dom.proTimelineCanvas, dom.proTimelineScroll, {
+  getTracks: () => engine.tracks,
+  onSelectTrack: (trackId) => selectTrack(trackId),
+  onSeek: (timeSec) => {
+    engine.seek(timeSec);
+    refreshTransportUI();
+    const track = getSelectedTrack();
+    if (track) syncPositionInputs(track.currentPos);
+  },
+  onMoveClipStart: (track, newStart) => {
+    engine.setTrackStartTime(track, newStart);
+    refreshProInspector();
+    refreshTransportUI();
+  },
+  onToggleMute: (trackId) => {
+    const t = engine.tracks.find((tr) => tr.id === trackId);
+    if (t) {
+      engine.setTrackMuted(t, !t.muted);
+      refreshAllUI();
+    }
+  },
+  onToggleLoop: (trackId) => {
+    const t = engine.tracks.find((tr) => tr.id === trackId);
+    if (t) {
+      engine.setTrackLoop(t, !t.loop);
+      refreshAllUI();
+    }
+  },
+  onKeyframeSelectionChange: (sel) => {
+    dom.btnProDelKey.disabled = !sel;
+  },
+  onTrajectoryChanged: () => {
+    updateTrajectoryControls();
+    renderTrackList();
+  },
+});
+
 // ==================== モード切替 ====================
 function setMode(nextMode) {
   state.mode = nextMode;
   const isPlacement = nextMode === 'placement';
+  const isSpace = nextMode === 'space';
+  const isPro = nextMode === 'pro';
 
   dom.tabPlacement.classList.toggle('active', isPlacement);
   dom.tabPlacement.setAttribute('aria-selected', String(isPlacement));
-  dom.tabSpace.classList.toggle('active', !isPlacement);
-  dom.tabSpace.setAttribute('aria-selected', String(!isPlacement));
+  dom.tabSpace.classList.toggle('active', isSpace);
+  dom.tabSpace.setAttribute('aria-selected', String(isSpace));
+  dom.tabPro.classList.toggle('active', isPro);
+  dom.tabPro.setAttribute('aria-selected', String(isPro));
 
   dom.viewPlacement.classList.toggle('active', isPlacement);
-  dom.viewSpace.classList.toggle('active', !isPlacement);
+  dom.viewSpace.classList.toggle('active', isSpace);
+  dom.viewPro.classList.toggle('active', isPro);
 
   requestAnimationFrame(() => {
     placementView.resize();
     spaceView.resize();
+    proPadView.resize();
+    proTimeline.resize();
   });
 }
 
 dom.tabPlacement.addEventListener('click', () => setMode('placement'));
 dom.tabSpace.addEventListener('click', () => setMode('space'));
+dom.tabPro.addEventListener('click', () => setMode('pro'));
 
 // ==================== 視聴 / 記録 ＆ 2D / 3D天蓋 切替 ====================
 function updatePadHint() {
@@ -190,6 +295,11 @@ function setPadMode(nextPadMode) {
   dom.btnPadListen.setAttribute('aria-pressed', String(!isRecord));
   dom.btnPadRecord.classList.toggle('active', isRecord);
   dom.btnPadRecord.setAttribute('aria-pressed', String(isRecord));
+
+  dom.btnProListen.classList.toggle('active', !isRecord);
+  dom.btnProListen.setAttribute('aria-pressed', String(!isRecord));
+  dom.btnProRecord.classList.toggle('active', isRecord);
+  dom.btnProRecord.setAttribute('aria-pressed', String(isRecord));
   updatePadHint();
 }
 
@@ -202,7 +312,13 @@ function setPadView(nextPadView) {
   dom.btnPad3d.classList.toggle('active', is3D);
   dom.btnPad3d.setAttribute('aria-pressed', String(is3D));
 
+  dom.btnPro2d.classList.toggle('active', !is3D);
+  dom.btnPro2d.setAttribute('aria-pressed', String(!is3D));
+  dom.btnPro3d.classList.toggle('active', is3D);
+  dom.btnPro3d.setAttribute('aria-pressed', String(is3D));
+
   placementView.setViewMode(state.padView);
+  proPadView.setViewMode(state.padView);
   updatePadHint();
 }
 
@@ -210,6 +326,10 @@ dom.btnPadListen.addEventListener('click', () => setPadMode('listen'));
 dom.btnPadRecord.addEventListener('click', () => setPadMode('record'));
 dom.btnPad2d.addEventListener('click', () => setPadView('2d'));
 dom.btnPad3d.addEventListener('click', () => setPadView('3d'));
+dom.btnProListen.addEventListener('click', () => setPadMode('listen'));
+dom.btnProRecord.addEventListener('click', () => setPadMode('record'));
+dom.btnPro2d.addEventListener('click', () => setPadView('2d'));
+dom.btnPro3d.addEventListener('click', () => setPadView('3d'));
 
 // ==================== 音声ファイル選択・読み込み ====================
 // ユーザータップ時点で AudioContext を生成・resume しておき、デコード時の suspend 状態を回避する
@@ -374,19 +494,33 @@ function syncPositionInputs(pos) {
   const az = Math.round(pos.azimuth);
   const el = Math.round(pos.elevation);
   const dist = Number(pos.distance.toFixed(2));
+  const azText = `${az > 0 ? '+' : ''}${az}°`;
+  const elText = `${el > 0 ? '+' : ''}${el}°`;
+  const distText = `${dist.toFixed(2)}m`;
 
-  dom.readoutAzimuth.textContent = `${az > 0 ? '+' : ''}${az}°`;
-  dom.readoutElevation.textContent = `${el > 0 ? '+' : ''}${el}°`;
-  dom.readoutDistance.textContent = `${dist.toFixed(2)}m`;
+  dom.readoutAzimuth.textContent = azText;
+  dom.readoutElevation.textContent = elText;
+  dom.readoutDistance.textContent = distText;
 
   dom.sliderAzimuth.value = String(az);
-  dom.valAzimuth.textContent = `${az > 0 ? '+' : ''}${az}°`;
+  dom.valAzimuth.textContent = azText;
 
   dom.sliderElevation.value = String(el);
-  dom.valElevation.textContent = `${el > 0 ? '+' : ''}${el}°`;
+  dom.valElevation.textContent = elText;
 
   dom.sliderDistance.value = String(dist);
-  dom.valDistance.textContent = `${dist.toFixed(2)}m`;
+  dom.valDistance.textContent = distText;
+
+  // Pro編集インスペクター＆モニター同期
+  dom.proReadoutAz.textContent = azText;
+  dom.proReadoutEl.textContent = elText;
+  dom.proReadoutDist.textContent = distText;
+  dom.proSliderAz.value = String(az);
+  dom.proValAz.textContent = azText;
+  dom.proSliderEl.value = String(el);
+  dom.proValEl.textContent = elText;
+  dom.proSliderDist.value = String(dist);
+  dom.proValDist.textContent = distText;
 }
 
 function updateTrajectoryControls() {
@@ -395,6 +529,10 @@ function updateTrajectoryControls() {
     dom.trajectoryStatus.textContent = '軌跡: 未選択';
     dom.btnUndoTraj.disabled = true;
     dom.btnClearTraj.disabled = true;
+    dom.btnProAddKey.disabled = true;
+    dom.btnProDelKey.disabled = true;
+    dom.btnProUndo.disabled = true;
+    dom.btnProClearKeys.disabled = true;
     return;
   }
 
@@ -404,8 +542,32 @@ function updateTrajectoryControls() {
   } else {
     dom.trajectoryStatus.textContent = '軌跡 未記録';
   }
-  dom.btnUndoTraj.disabled = !track.trajectory.canUndo();
-  dom.btnClearTraj.disabled = !track.trajectory.hasTrajectory();
+  const canUndo = track.trajectory.canUndo();
+  const hasTraj = track.trajectory.hasTrajectory();
+  dom.btnUndoTraj.disabled = !canUndo;
+  dom.btnClearTraj.disabled = !hasTraj;
+  dom.btnProAddKey.disabled = false;
+  dom.btnProUndo.disabled = !canUndo;
+  dom.btnProClearKeys.disabled = !hasTraj;
+}
+
+function refreshProInspector() {
+  const track = getSelectedTrack();
+  dom.proInspector.classList.toggle('disabled-panel', !track);
+  if (!track) {
+    dom.proInputName.value = '';
+    dom.proInputStart.value = '0';
+    return;
+  }
+  if (document.activeElement !== dom.proInputName) {
+    dom.proInputName.value = track.name;
+  }
+  if (document.activeElement !== dom.proInputStart) {
+    dom.proInputStart.value = String((track.startTime || 0).toFixed(1));
+  }
+  const volPct = Math.round(track.volume * 100);
+  dom.proSliderVol.value = String(volPct);
+  dom.proValVol.textContent = `${volPct}%`;
 }
 
 function refreshEditorPanel() {
@@ -457,12 +619,15 @@ function refreshTransportUI() {
     dom.seekSlider.value = String(Math.min(current, total));
     dom.timeCurrent.textContent = formatTime(current);
   }
+  dom.proTimecode.textContent = formatTime(current, true);
 }
 
 function refreshAllUI() {
   renderTrackList();
   refreshEditorPanel();
+  refreshProInspector();
   refreshTransportUI();
+  proTimeline.resize();
 }
 
 // ==================== 選択中音源の手動編集 ====================
@@ -549,6 +714,94 @@ function bindPositionSlider(sliderEl, key) {
 bindPositionSlider(dom.sliderAzimuth, 'azimuth');
 bindPositionSlider(dom.sliderElevation, 'elevation');
 bindPositionSlider(dom.sliderDistance, 'distance');
+bindPositionSlider(dom.proSliderAz, 'azimuth');
+bindPositionSlider(dom.proSliderEl, 'elevation');
+bindPositionSlider(dom.proSliderDist, 'distance');
+
+// Pro編集インスペクター・タイムライン固有操作
+dom.proInputName.addEventListener('input', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  track.name = dom.proInputName.value.trim() || track.fileName;
+  dom.inputTrackName.value = track.name;
+  renderTrackList();
+});
+
+dom.proInputStart.addEventListener('change', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  const val = parseFloat(dom.proInputStart.value);
+  if (!Number.isFinite(val)) return;
+  engine.setTrackStartTime(track, Math.max(0, val));
+  refreshAllUI();
+});
+
+dom.proSliderVol.addEventListener('input', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  const pct = parseInt(dom.proSliderVol.value, 10);
+  engine.setTrackVolume(track, pct / 100);
+  dom.proValVol.textContent = `${pct}%`;
+  dom.sliderTrackVolume.value = String(pct);
+  dom.valTrackVolume.textContent = `${pct}%`;
+  renderTrackList();
+});
+
+dom.btnProDeleteTrack.addEventListener('click', () => {
+  dom.btnTrackDelete.click();
+});
+
+dom.btnProAddKey.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  track.trajectory.pushUndoSnapshot();
+  const trackTime = engine.getTrackTime(track);
+  track.trajectory.upsertPoint(trackTime, track.currentPos, 0.06);
+  refreshAllUI();
+});
+
+function deleteSelectedProKeyframe() {
+  const sel = proTimeline.selectedKeyframe;
+  if (!sel) return;
+  const track = engine.tracks.find((t) => t.id === sel.trackId);
+  if (!track) return;
+  if (track.trajectory.removePointAt(sel.index, true)) {
+    proTimeline.clearSelectedKeyframe();
+    const pos = track.trajectory.getPositionAt(engine.getTrackTime(track));
+    engine.applyTrackPosition(track, pos);
+    refreshAllUI();
+  }
+}
+
+dom.btnProDelKey.addEventListener('click', deleteSelectedProKeyframe);
+dom.btnProUndo.addEventListener('click', () => dom.btnUndoTraj.click());
+dom.btnProClearKeys.addEventListener('click', () => {
+  proTimeline.clearSelectedKeyframe();
+  dom.btnClearTraj.click();
+});
+
+dom.btnProSnap.addEventListener('click', () => {
+  const next = !proTimeline.snapEnabled;
+  proTimeline.setSnap(next);
+  dom.btnProSnap.classList.toggle('active', next);
+  dom.btnProSnap.setAttribute('aria-pressed', String(next));
+});
+
+dom.proZoomSlider.addEventListener('input', () => {
+  proTimeline.setZoom(parseInt(dom.proZoomSlider.value, 10));
+});
+
+dom.btnProZoomOut.addEventListener('click', () => {
+  const next = Math.max(20, proTimeline.pxPerSec - 20);
+  dom.proZoomSlider.value = String(next);
+  proTimeline.setZoom(next);
+});
+
+dom.btnProZoomIn.addEventListener('click', () => {
+  const next = Math.min(220, proTimeline.pxPerSec + 20);
+  dom.proZoomSlider.value = String(next);
+  proTimeline.setZoom(next);
+});
 
 // 音源名・音量・ループ・ミュート・削除
 dom.inputTrackName.addEventListener('input', () => {
@@ -682,6 +935,18 @@ dom.helpModal.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !dom.helpModal.classList.contains('hidden')) {
     closeHelp();
+    return;
+  }
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+  // Space キーで再生/一時停止（PC編集ショートカット）
+  if (e.code === 'Space' && engine.tracks.length > 0) {
+    e.preventDefault();
+    engine.togglePlay().then(() => refreshTransportUI());
+  } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.mode === 'pro' && proTimeline.selectedKeyframe) {
+    e.preventDefault();
+    deleteSelectedProKeyframe();
   }
 });
 
@@ -689,6 +954,8 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => {
   placementView.resize();
   spaceView.resize();
+  proPadView.resize();
+  proTimeline.resize();
 });
 
 window.addEventListener('beforeunload', () => {
@@ -723,8 +990,11 @@ function animationLoop(now) {
 
   if (state.mode === 'placement') {
     placementView.render(engine.tracks, state.selectedTrackId, engine.isPlaying, dt);
-  } else {
+  } else if (state.mode === 'space') {
     spaceView.render(engine.tracks, state.selectedTrackId, engine.isPlaying, dt);
+  } else if (state.mode === 'pro') {
+    proPadView.render(engine.tracks, state.selectedTrackId, engine.isPlaying, dt);
+    proTimeline.render(engine.tracks, state.selectedTrackId, currentTime);
   }
 
   requestAnimationFrame(animationLoop);
@@ -735,5 +1005,7 @@ refreshAllUI();
 requestAnimationFrame(() => {
   placementView.resize();
   spaceView.resize();
+  proPadView.resize();
+  proTimeline.resize();
   requestAnimationFrame(animationLoop);
 });

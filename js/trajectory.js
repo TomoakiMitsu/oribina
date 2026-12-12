@@ -233,6 +233,27 @@ export class TrajectoryStore {
   }
 
   /**
+   * 指定インデックスのキーフレームを削除する
+   */
+  removePointAt(index, recordUndo = true) {
+    if (index < 0 || index >= this.points.length) return false;
+    if (recordUndo) this.pushUndoSnapshot();
+    this.points.splice(index, 1);
+    return true;
+  }
+
+  /**
+   * 指定インデックスのキーフレーム時刻を移動し、ソート後の新しいインデックスを返す
+   */
+  movePointTime(index, newTimeSec) {
+    if (index < 0 || index >= this.points.length) return -1;
+    const pt = this.points[index];
+    pt.time = Math.max(0, Math.round(newTimeSec * 1000) / 1000);
+    this.points.sort((a, b) => a.time - b.time);
+    return this.points.indexOf(pt);
+  }
+
+  /**
    * 連続記録中の上書き用：区間 (fromTime, toTime] にある古いポイントを消してから追加する
    */
   recordRangePoint(prevTime, currTime, pos) {

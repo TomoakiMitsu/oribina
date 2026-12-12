@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Luma</title>
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <div class="app-shell">
@@ -34,6 +34,14 @@
           data-mode="space"
           type="button"
         >再生空間</button>
+        <button
+          id="tab-pro"
+          class="mode-btn"
+          role="tab"
+          aria-selected="false"
+          data-mode="pro"
+          type="button"
+        >Pro編集</button>
       </nav>
 
       <button id="btn-help" class="help-trigger" type="button" aria-label="使い方を開く" title="使い方">
@@ -298,6 +306,153 @@
           </div>
         </div>
       </section>
+
+      <!-- ==================== 3. Pro編集モード（PC大画面向けタイムライン編集） ==================== -->
+      <section id="view-pro" class="mode-view" aria-label="Pro編集モード">
+        <div class="pro-workspace">
+          <!-- 上段：左（空間ステージ） ＋ 右（インスペクター） -->
+          <div class="pro-upper">
+            <!-- 左：空間配置ステージ（2D / 3D天蓋） -->
+            <div class="pro-stage-pane">
+              <div class="pro-pane-header">
+                <div class="pro-pane-title-group">
+                  <span class="pro-pane-title">空間モニター</span>
+                  <div class="pad-mode-toggle" role="group" aria-label="Proパッド操作モード">
+                    <button id="btn-pro-listen" class="pad-mode-btn active" type="button" aria-pressed="true">視聴</button>
+                    <button id="btn-pro-record" class="pad-mode-btn" type="button" aria-pressed="false">
+                      <span class="rec-dot" aria-hidden="true"></span>
+                      <span>記録</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="pad-mode-toggle" role="group" aria-label="Proパッド表示形式">
+                  <button id="btn-pro-2d" class="pad-mode-btn active" type="button" aria-pressed="true">2D</button>
+                  <button id="btn-pro-3d" class="pad-mode-btn" type="button" aria-pressed="false">3D天蓋</button>
+                </div>
+              </div>
+
+              <div class="pro-pad-wrap">
+                <canvas id="pro-pad-canvas" class="pad-canvas" aria-label="Pro編集用空間配置パッド"></canvas>
+              </div>
+
+              <div class="pro-coord-footer">
+                <span>方位 <strong id="pro-readout-az">0°</strong></span>
+                <span>仰角 <strong id="pro-readout-el">0°</strong></span>
+                <span>距離 <strong id="pro-readout-dist">1.20m</strong></span>
+              </div>
+            </div>
+
+            <!-- 右：選択トラック・キーフレーム インスペクター -->
+            <aside id="pro-inspector" class="pro-inspector disabled-panel" aria-label="選択トラックのインスペクター">
+              <div class="pro-pane-header">
+                <span class="pro-pane-title">インスペクター</span>
+                <div class="rack-actions">
+                  <button id="btn-pro-delete-track" class="btn btn-sm btn-danger-ghost" type="button">トラック削除</button>
+                </div>
+              </div>
+
+              <div class="pro-inspector-body">
+                <div class="pro-field-grid">
+                  <div>
+                    <label class="field-label" for="pro-input-name">トラック名</label>
+                    <input id="pro-input-name" class="text-input" type="text" placeholder="トラックを選択" maxlength="40">
+                  </div>
+                  <div>
+                    <label class="field-label" for="pro-input-start">開始時刻 (秒)</label>
+                    <input id="pro-input-start" class="text-input" type="number" min="0" step="0.1" value="0">
+                  </div>
+                </div>
+
+                <!-- プリセット -->
+                <div class="pro-preset-row">
+                  <button class="preset-btn pro-preset-btn" data-preset="left-ear" type="button">左耳元</button>
+                  <button class="preset-btn pro-preset-btn" data-preset="front" type="button">正面</button>
+                  <button class="preset-btn pro-preset-btn" data-preset="right-ear" type="button">右耳元</button>
+                  <button class="preset-btn pro-preset-btn" data-preset="overhead" type="button">頭上</button>
+                  <button class="preset-btn pro-preset-btn" data-preset="back" type="button">背面</button>
+                </div>
+
+                <div class="pro-sliders-grid">
+                  <div class="pro-slider-item">
+                    <div class="fader-meta">
+                      <label class="field-label" for="pro-slider-vol">音量</label>
+                      <span id="pro-val-vol" class="fader-val">100%</span>
+                    </div>
+                    <input id="pro-slider-vol" class="range-input" type="range" min="0" max="150" step="1" value="100">
+                  </div>
+
+                  <div class="pro-slider-item">
+                    <div class="fader-meta">
+                      <label class="field-label" for="pro-slider-az">方位角</label>
+                      <span id="pro-val-az" class="fader-val">0°</span>
+                    </div>
+                    <input id="pro-slider-az" class="range-input" type="range" min="-180" max="180" step="1" value="0">
+                  </div>
+
+                  <div class="pro-slider-item">
+                    <div class="fader-meta">
+                      <label class="field-label" for="pro-slider-el">仰角</label>
+                      <span id="pro-val-el" class="fader-val">0°</span>
+                    </div>
+                    <input id="pro-slider-el" class="range-input" type="range" min="-90" max="90" step="1" value="0">
+                  </div>
+
+                  <div class="pro-slider-item">
+                    <div class="fader-meta">
+                      <label class="field-label" for="pro-slider-dist">距離</label>
+                      <span id="pro-val-dist" class="fader-val">1.20m</span>
+                    </div>
+                    <input id="pro-slider-dist" class="range-input" type="range" min="0.2" max="2.0" step="0.02" value="1.2">
+                  </div>
+                </div>
+
+                <!-- 空間の響き -->
+                <div class="pro-room-wrap">
+                  <span class="field-label">空間の響き</span>
+                  <div class="room-preset-bar" role="group" aria-label="Pro空間の響き">
+                    <button class="room-btn active" data-room="normal" type="button" aria-pressed="true">通常</button>
+                    <button class="room-btn" data-room="dry" type="button" aria-pressed="false">無反響</button>
+                    <button class="room-btn" data-room="bath" type="button" aria-pressed="false">浴室</button>
+                    <button class="room-btn" data-room="futon" type="button" aria-pressed="false">布団の中</button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- 下段：Premiere風 マルチトラックタイムライン -->
+          <div class="pro-timeline-pane">
+            <div class="pro-timeline-toolbar">
+              <div class="pro-toolbar-left">
+                <label for="audio-file-input" class="btn btn-sm btn-solid">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                  </svg>
+                  <span>音声を追加</span>
+                </label>
+                <button id="btn-pro-add-key" class="btn btn-sm btn-surface" type="button" disabled>◆ キーフレーム追加</button>
+                <button id="btn-pro-del-key" class="btn btn-sm btn-ghost" type="button" disabled>キー削除</button>
+                <button id="btn-pro-undo" class="btn btn-sm btn-ghost" type="button" disabled>取り消し</button>
+                <button id="btn-pro-clear-keys" class="btn btn-sm btn-ghost" type="button" disabled>軌跡を消去</button>
+              </div>
+
+              <div class="pro-toolbar-right">
+                <span id="pro-timecode" class="pro-timecode">0:00.0</span>
+                <button id="btn-pro-snap" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">スナップ</button>
+                <div class="pro-zoom-wrap">
+                  <button id="btn-pro-zoom-out" class="btn btn-sm btn-ghost" type="button" aria-label="ズームアウト">−</button>
+                  <input id="pro-zoom-slider" class="range-input pro-zoom-slider" type="range" min="20" max="220" step="5" value="70" aria-label="タイムラインズーム">
+                  <button id="btn-pro-zoom-in" class="btn btn-sm btn-ghost" type="button" aria-label="ズームイン">＋</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="pro-timeline-scroll" class="pro-timeline-scroll">
+              <canvas id="pro-timeline-canvas" class="pro-timeline-canvas" aria-label="マルチトラックタイムライン"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- 下部固定：再生コントロールバー（|◁ ▷ / || 記号UI） -->
@@ -382,6 +537,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=5"></script>
+  <script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
