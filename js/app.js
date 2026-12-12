@@ -1,0 +1,706 @@
+/**
+ * app.js
+ * Luma のメインコントローラー
+ * - 音源配置モード / 再生空間モード切替（データ保持）
+ * - 確実なファイル選択・複数ファイル順次デコード・進捗＆エラー表示・再試行復帰
+ * - 再生・一時停止・シーク・先頭から再生・全体音量
+ * - 毎フレームの立体音響位置更新＆Canvas描画ループ
+ */
+
+import { SpatialAudioEngine } from './audio-engine.js';
+import { PlacementPadView } from './placement-view.js';
+import { SpaceView } from './space-view.js';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js';
+
+const engine = new SpatialAudioEngine();
+
+const state = {
+  mode: 'placement', // 'placement' | 'space'
+  padMode: 'listen', // 'listen' (デフォルト: 視聴) | 'record' (記録)
+  selectedTrackId: null,
+  isSeeking: false,
+  isLoadingFiles: false,
+  isPadDragging: false,
+};
+
+// DOM 要素参照
+const dom = {
+  tabPlacement: document.getElementById('tab-placement'),
+  tabSpace: document.getElementById('tab-space'),
+  viewPlacement: document.getElementById('view-placement'),
+  viewSpace: document.getElementById('view-space'),
+
+  fileInput: document.getElementById('audio-file-input'),
+  btnAddAudio: document.getElementById('btn-add-audio'),
+  btnRetryFile: document.getElementById('btn-retry-file'),
+
+  loadProgress: document.getElementById('load-progress'),
+  loadProgressText: document.getElementById('load-progress-text'),
+  loadProgressBar: document.getElementById('load-progress-bar'),
+  loadError: document.getElementById('load-error'),
+  loadErrorList: document.getElementById('load-error-list'),
+  btnCloseError: document.getElementById('btn-close-error'),
+
+  trackCount: document.getElementById('track-count'),
+  trackList: document.getElementById('track-list'),
+
+  placementCanvas: document.getElementById('placement-canvas'),
+  btnPadListen: document.getElementById('btn-pad-listen'),
+  btnPadRecord: document.getElementById('btn-pad-record'),
+  padHint: document.getElementById('pad-hint'),
+  recBadge: document.getElementById('rec-badge'),
+  readoutAzimuth: document.getElementById('readout-azimuth'),
+  readoutElevation: document.getElementById('readout-elevation'),
+  readoutDistance: document.getElementById('readout-distance'),
+  trajectoryStatus: document.getElementById('trajectory-status'),
+  btnUndoTraj: document.getElementById('btn-undo-traj'),
+  btnClearTraj: document.getElementById('btn-clear-traj'),
+
+  editorPanel: document.getElementById('track-editor-panel'),
+  btnTrackLoop: document.getElementById('btn-track-loop'),
+  btnTrackMute: document.getElementById('btn-track-mute'),
+  btnTrackDelete: document.getElementById('btn-track-delete'),
+  inputTrackName: document.getElementById('input-track-name'),
+  sliderTrackVolume: document.getElementById('slider-track-volume'),
+  valTrackVolume: document.getElementById('val-track-volume'),
+  sliderAzimuth: document.getElementById('slider-azimuth'),
+  valAzimuth: document.getElementById('val-azimuth'),
+  sliderElevation: document.getElementById('slider-elevation'),
+  valElevation: document.getElementById('val-elevation'),
+  sliderDistance: document.getElementById('slider-distance'),
+  valDistance: document.getElementById('val-distance'),
+
+  spaceCanvas: document.getElementById('space-canvas'),
+  spaceYaw: document.getElementById('space-yaw'),
+  spacePitch: document.getElementById('space-pitch'),
+  btnEnableSensor: document.getElementById('btn-enable-sensor'),
+  btnResetView: document.getElementById('btn-reset-view'),
+  sensorNotice: document.getElementById('sensor-notice'),
+  spaceEmptyOverlay: document.getElementById('space-empty-overlay'),
+
+  seekSlider: document.getElementById('seek-slider'),
+  timeCurrent: document.getElementById('time-current'),
+  timeTotal: document.getElementById('time-total'),
+  btnRestart: document.getElementById('btn-restart'),
+  btnPlayPause: document.getElementById('btn-play-pause'),
+  iconPlay: document.getElementById('icon-play'),
+  iconPause: document.getElementById('icon-pause'),
+  sliderMasterVolume: document.getElementById('slider-master-volume'),
+  valMasterVolume: document.getElementById('val-master-volume'),
+
+  btnHelp: document.getElementById('btn-help'),
+  helpModal: document.getElementById('help-modal'),
+  btnCloseHelp: document.getElementById('btn-close-help'),
+  btnOkHelp: document.getElementById('btn-ok-help'),
+};
+
+function getSelectedTrack() {
+  return engine.tracks.find((t) => t.id === state.selectedTrackId) || null;
+}
+
+// ==================== Canvas ビュー初期化 ====================
+const placementView = new PlacementPadView(dom.placementCanvas, {
+  getTracks: () => engine.tracks,
+  getSelectedTrack: () => getSelectedTrack(),
+  isPlaying: () => engine.isPlaying,
+  getPadMode: () => state.padMode,
+  getTrackTime: (track) => engine.getTrackTime(track),
+  onSelectTrack: (trackId) => selectTrack(trackId),
+  onDragStateChange: (dragging, recording) => {
+    state.isPadDragging = dragging;
+    dom.recBadge.classList.toggle('hidden', !recording);
+    dom.padHint.classList.toggle('hidden', recording);
+    if (!dragging) {
+      updateTrajectoryControls();
+      renderTrackList();
+    }
+  },
+  onPositionEdited: (track, pos) => {
+    engine.applyTrackPosition(track, pos);
+    syncPositionInputs(pos);
+    updateTrajectoryControls();
+  },
+});
+
+const spaceView = new SpaceView(dom.spaceCanvas, {
+  onViewChange: (yaw, pitch) => {
+    engine.setListenerOrientation(yaw, pitch);
+    dom.spaceYaw.textContent = `${Math.round(yaw)}°`;
+    dom.spacePitch.textContent = `${Math.round(pitch)}°`;
+  },
+  onSensorStatusChange: (status, message) => {
+    dom.sensorNotice.textContent = message;
+    if (status === 'active') {
+      dom.btnEnableSensor.textContent = 'センサー連動中';
+      dom.btnEnableSensor.classList.add('btn-toggle', 'active');
+    } else if (status === 'waiting') {
+      dom.btnEnableSensor.textContent = '接続中…';
+    } else {
+      dom.btnEnableSensor.textContent = 'センサー連動';
+      dom.btnEnableSensor.classList.remove('btn-toggle', 'active');
+    }
+  },
+});
+
+// ==================== モード切替 ====================
+function setMode(nextMode) {
+  state.mode = nextMode;
+  const isPlacement = nextMode === 'placement';
+
+  dom.tabPlacement.classList.toggle('active', isPlacement);
+  dom.tabPlacement.setAttribute('aria-selected', String(isPlacement));
+  dom.tabSpace.classList.toggle('active', !isPlacement);
+  dom.tabSpace.setAttribute('aria-selected', String(!isPlacement));
+
+  dom.viewPlacement.classList.toggle('active', isPlacement);
+  dom.viewSpace.classList.toggle('active', !isPlacement);
+
+  requestAnimationFrame(() => {
+    placementView.resize();
+    spaceView.resize();
+  });
+}
+
+dom.tabPlacement.addEventListener('click', () => setMode('placement'));
+dom.tabSpace.addEventListener('click', () => setMode('space'));
+
+// ==================== 視聴 / 記録モード切替 ====================
+function setPadMode(nextPadMode) {
+  state.padMode = nextPadMode === 'record' ? 'record' : 'listen';
+  const isRecord = state.padMode === 'record';
+
+  dom.btnPadListen.classList.toggle('active', !isRecord);
+  dom.btnPadListen.setAttribute('aria-pressed', String(!isRecord));
+  dom.btnPadRecord.classList.toggle('active', isRecord);
+  dom.btnPadRecord.setAttribute('aria-pressed', String(isRecord));
+
+  dom.padHint.textContent = isRecord
+    ? '再生中のスワイプで軌跡を記録'
+    : '軌跡を保護して試聴';
+}
+
+dom.btnPadListen.addEventListener('click', () => setPadMode('listen'));
+dom.btnPadRecord.addEventListener('click', () => setPadMode('record'));
+
+// ==================== 音声ファイル選択・読み込み ====================
+// ユーザータップ時点で AudioContext を生成・resume しておき、デコード時の suspend 状態を回避する
+function warmUpAudioContext() {
+  try {
+    engine.ensureContext();
+    engine.resumeContext(300);
+  } catch (_) {}
+}
+
+dom.btnAddAudio.addEventListener('pointerdown', warmUpAudioContext);
+dom.btnRetryFile.addEventListener('pointerdown', warmUpAudioContext);
+dom.fileInput.addEventListener('click', warmUpAudioContext);
+
+dom.fileInput.addEventListener('change', async (e) => {
+  const input = e.target;
+  const files = input.files ? Array.from(input.files) : [];
+  // 同じファイルでも再選択できるよう即座に value をクリア
+  input.value = '';
+
+  if (files.length === 0) return;
+  if (state.isLoadingFiles) return;
+
+  state.isLoadingFiles = true;
+  dom.loadError.classList.add('hidden');
+  dom.loadErrorList.innerHTML = '';
+  dom.loadProgress.classList.remove('hidden');
+
+  const failures = [];
+  let lastAddedTrack = null;
+
+  try {
+    await engine.resumeContext(500);
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const pct = Math.round(((i + 0.25) / files.length) * 100);
+      dom.loadProgressText.textContent = `${i + 1} / ${files.length} 読み込み中: ${file.name}`;
+      dom.loadProgressBar.style.width = `${pct}%`;
+
+      try {
+        const track = await engine.addAudioFile(file);
+        lastAddedTrack = track;
+        // 1件成功するごとに一覧・空間図へ即時反映
+        if (!state.selectedTrackId) {
+          state.selectedTrackId = track.id;
+        }
+        refreshAllUI();
+      } catch (err) {
+        failures.push({
+          name: file.name || '名称不明のファイル',
+          reason: err && err.message ? err.message : 'デコードに失敗しました',
+        });
+      }
+
+      dom.loadProgressBar.style.width = `${Math.round(((i + 1) / files.length) * 100)}%`;
+    }
+
+    if (lastAddedTrack) {
+      selectTrack(lastAddedTrack.id);
+    }
+  } finally {
+    // 読み込み失敗後もファイル入力が disabled のまま残らないよう確実に復帰
+    input.disabled = false;
+    state.isLoadingFiles = false;
+    dom.loadProgress.classList.add('hidden');
+    dom.loadProgressBar.style.width = '0%';
+    refreshAllUI();
+  }
+
+  if (failures.length > 0) {
+    for (const f of failures) {
+      const li = document.createElement('li');
+      li.textContent = `${f.name}：${f.reason}`;
+      dom.loadErrorList.appendChild(li);
+    }
+    dom.loadError.classList.remove('hidden');
+  }
+});
+
+dom.btnCloseError.addEventListener('click', () => {
+  dom.loadError.classList.add('hidden');
+});
+
+// ==================== 音源選択・一覧描画 ====================
+function selectTrack(trackId) {
+  state.selectedTrackId = trackId;
+  refreshAllUI();
+}
+
+function renderTrackList() {
+  const tracks = engine.tracks;
+  dom.trackCount.textContent = String(tracks.length);
+  dom.spaceEmptyOverlay.classList.toggle('hidden', tracks.length > 0);
+
+  if (tracks.length === 0) {
+    dom.trackList.innerHTML =
+      '<div class="empty-tracks">端末から音声ファイル（MP3 / WAV / M4A など）を追加してください。</div>';
+    return;
+  }
+
+  dom.trackList.innerHTML = '';
+  for (const track of tracks) {
+    const item = document.createElement('div');
+    item.className = `track-item${track.id === state.selectedTrackId ? ' selected' : ''}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(track.id === state.selectedTrackId));
+
+    const left = document.createElement('div');
+    left.className = 'track-item-left';
+
+    const dot = document.createElement('span');
+    dot.className = 'track-dot';
+    dot.style.backgroundColor = track.color;
+
+    const meta = document.createElement('div');
+    meta.className = 'track-meta';
+
+    const nameEl = document.createElement('div');
+    nameEl.className = 'track-name-text';
+    nameEl.textContent = track.name;
+
+    const subEl = document.createElement('div');
+    subEl.className = 'track-sub-text';
+    const durSpan = document.createElement('span');
+    durSpan.textContent = formatTime(track.duration);
+    const volSpan = document.createElement('span');
+    volSpan.textContent = `音量 ${Math.round(track.volume * 100)}%`;
+    subEl.append(durSpan, volSpan);
+
+    meta.append(nameEl, subEl);
+    left.append(dot, meta);
+
+    const badges = document.createElement('div');
+    badges.className = 'track-badges';
+    if (track.trajectory.hasTrajectory()) {
+      const p = document.createElement('span');
+      p.className = 'mini-pill traj';
+      p.textContent = '軌跡あり';
+      badges.appendChild(p);
+    }
+    if (track.loop) {
+      const p = document.createElement('span');
+      p.className = 'mini-pill';
+      p.textContent = 'ループ';
+      badges.appendChild(p);
+    }
+    if (track.muted) {
+      const p = document.createElement('span');
+      p.className = 'mini-pill muted';
+      p.textContent = '消音';
+      badges.appendChild(p);
+    }
+
+    item.append(left, badges);
+    item.addEventListener('click', () => selectTrack(track.id));
+    dom.trackList.appendChild(item);
+  }
+}
+
+function syncPositionInputs(pos) {
+  const az = Math.round(pos.azimuth);
+  const el = Math.round(pos.elevation);
+  const dist = Number(pos.distance.toFixed(2));
+
+  dom.readoutAzimuth.textContent = `${az > 0 ? '+' : ''}${az}°`;
+  dom.readoutElevation.textContent = `${el > 0 ? '+' : ''}${el}°`;
+  dom.readoutDistance.textContent = `${dist.toFixed(2)}m`;
+
+  dom.sliderAzimuth.value = String(az);
+  dom.valAzimuth.textContent = `${az > 0 ? '+' : ''}${az}°`;
+
+  dom.sliderElevation.value = String(el);
+  dom.valElevation.textContent = `${el > 0 ? '+' : ''}${el}°`;
+
+  dom.sliderDistance.value = String(dist);
+  dom.valDistance.textContent = `${dist.toFixed(2)}m`;
+}
+
+function updateTrajectoryControls() {
+  const track = getSelectedTrack();
+  if (!track) {
+    dom.trajectoryStatus.textContent = '軌跡: 未選択';
+    dom.btnUndoTraj.disabled = true;
+    dom.btnClearTraj.disabled = true;
+    return;
+  }
+
+  const pts = track.trajectory.points;
+  if (pts.length > 0) {
+    dom.trajectoryStatus.textContent = `軌跡 ${pts.length}点を記録済み`;
+  } else {
+    dom.trajectoryStatus.textContent = '軌跡 未記録';
+  }
+  dom.btnUndoTraj.disabled = !track.trajectory.canUndo();
+  dom.btnClearTraj.disabled = !track.trajectory.hasTrajectory();
+}
+
+function refreshEditorPanel() {
+  const track = getSelectedTrack();
+  const hasTrack = Boolean(track);
+  dom.editorPanel.classList.toggle('disabled-panel', !hasTrack);
+
+  if (!track) {
+    dom.inputTrackName.value = '';
+    syncPositionInputs({ azimuth: 0, elevation: 0, distance: 1.2 });
+    updateTrajectoryControls();
+    return;
+  }
+
+  dom.inputTrackName.value = track.name;
+  const volPct = Math.round(track.volume * 100);
+  dom.sliderTrackVolume.value = String(volPct);
+  dom.valTrackVolume.textContent = `${volPct}%`;
+
+  dom.btnTrackLoop.classList.toggle('active', track.loop);
+  dom.btnTrackLoop.setAttribute('aria-pressed', String(track.loop));
+  dom.btnTrackLoop.textContent = track.loop ? 'ループ' : 'ループ OFF';
+
+  dom.btnTrackMute.classList.toggle('active', track.muted);
+  dom.btnTrackMute.setAttribute('aria-pressed', String(track.muted));
+  dom.btnTrackMute.textContent = track.muted ? '消音中' : '消音';
+
+  syncPositionInputs(track.currentPos);
+  updateTrajectoryControls();
+}
+
+function refreshTransportUI() {
+  const hasTracks = engine.tracks.length > 0;
+  const total = engine.getTotalDuration();
+  const current = engine.getCurrentTime();
+
+  dom.btnPlayPause.disabled = !hasTracks;
+  dom.btnRestart.disabled = !hasTracks;
+  dom.seekSlider.disabled = !hasTracks || total <= 0;
+
+  dom.iconPlay.classList.toggle('hidden', engine.isPlaying);
+  dom.iconPause.classList.toggle('hidden', !engine.isPlaying);
+  dom.btnPlayPause.setAttribute('aria-label', engine.isPlaying ? '一時停止' : '再生');
+  dom.btnPlayPause.setAttribute('title', engine.isPlaying ? '一時停止' : '再生');
+  dom.timeTotal.textContent = formatTime(total);
+
+  if (!state.isSeeking) {
+    dom.seekSlider.max = String(Math.max(total, 0.1));
+    dom.seekSlider.value = String(Math.min(current, total));
+    dom.timeCurrent.textContent = formatTime(current);
+  }
+}
+
+function refreshAllUI() {
+  renderTrackList();
+  refreshEditorPanel();
+  refreshTransportUI();
+}
+
+// ==================== 選択中音源の手動編集 ====================
+function applyManualPositionChange(partial, recordUndo = false) {
+  const track = getSelectedTrack();
+  if (!track) return;
+
+  if (recordUndo) {
+    track.trajectory.pushUndoSnapshot();
+  }
+
+  const nextPos = {
+    azimuth: partial.azimuth ?? track.currentPos.azimuth,
+    elevation: partial.elevation ?? track.currentPos.elevation,
+    distance: partial.distance ?? track.currentPos.distance,
+  };
+
+  const trackTime = engine.getTrackTime(track);
+  if (engine.isPlaying || track.trajectory.hasTrajectory()) {
+    track.trajectory.upsertPoint(trackTime, nextPos, 0.12);
+  } else {
+    track.trajectory.setBasePosition(nextPos);
+  }
+
+  engine.applyTrackPosition(track, nextPos);
+  syncPositionInputs(nextPos);
+  updateTrajectoryControls();
+  renderTrackList();
+}
+
+// プリセットボタン
+document.querySelectorAll('.preset-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const preset = PRESET_POSITIONS.find((p) => p.id === btn.dataset.preset);
+    if (!preset) return;
+    applyManualPositionChange(
+      { azimuth: preset.azimuth, elevation: preset.elevation, distance: preset.distance },
+      true
+    );
+  });
+});
+
+// 空間の響きプリセット切替（配置モード・再生空間モードで同期）
+const roomButtons = document.querySelectorAll('.room-btn');
+roomButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const roomId = btn.dataset.room;
+    if (!roomId) return;
+    engine.setRoomPreset(roomId);
+    roomButtons.forEach((b) => {
+      const active = b.dataset.room === roomId;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  });
+});
+
+// スライダー操作（pointerdown時にUndoスナップショットを1回保存）
+let sliderUndoCaptured = false;
+function bindPositionSlider(sliderEl, key) {
+  sliderEl.addEventListener('pointerdown', () => {
+    const track = getSelectedTrack();
+    if (track) {
+      track.trajectory.pushUndoSnapshot();
+      sliderUndoCaptured = true;
+    }
+  });
+  sliderEl.addEventListener('input', () => {
+    const val = parseFloat(sliderEl.value);
+    if (!Number.isFinite(val)) return;
+    const needUndo = !sliderUndoCaptured;
+    sliderUndoCaptured = true;
+    applyManualPositionChange({ [key]: val }, needUndo);
+  });
+  sliderEl.addEventListener('change', () => {
+    sliderUndoCaptured = false;
+  });
+}
+
+bindPositionSlider(dom.sliderAzimuth, 'azimuth');
+bindPositionSlider(dom.sliderElevation, 'elevation');
+bindPositionSlider(dom.sliderDistance, 'distance');
+
+// 音源名・音量・ループ・ミュート・削除
+dom.inputTrackName.addEventListener('input', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  track.name = dom.inputTrackName.value.trim() || track.fileName;
+  renderTrackList();
+});
+
+dom.sliderTrackVolume.addEventListener('input', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  const pct = parseInt(dom.sliderTrackVolume.value, 10);
+  engine.setTrackVolume(track, pct / 100);
+  dom.valTrackVolume.textContent = `${pct}%`;
+  renderTrackList();
+});
+
+dom.btnTrackLoop.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  engine.setTrackLoop(track, !track.loop);
+  refreshAllUI();
+});
+
+dom.btnTrackMute.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  engine.setTrackMuted(track, !track.muted);
+  refreshAllUI();
+});
+
+dom.btnTrackDelete.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  engine.removeTrack(track.id);
+  state.selectedTrackId = engine.tracks.length > 0 ? engine.tracks[0].id : null;
+  refreshAllUI();
+});
+
+// 軌跡の取り消し・消去
+dom.btnUndoTraj.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  if (track.trajectory.undo()) {
+    const pos = track.trajectory.getPositionAt(engine.getTrackTime(track));
+    engine.applyTrackPosition(track, pos);
+    refreshAllUI();
+  }
+});
+
+dom.btnClearTraj.addEventListener('click', () => {
+  const track = getSelectedTrack();
+  if (!track) return;
+  if (track.trajectory.clear(true)) {
+    const pos = track.trajectory.getPositionAt(0);
+    engine.applyTrackPosition(track, pos);
+    refreshAllUI();
+  }
+});
+
+// ==================== 再生コントロール ====================
+dom.btnPlayPause.addEventListener('click', async () => {
+  await engine.togglePlay();
+  refreshTransportUI();
+});
+
+dom.btnRestart.addEventListener('click', async () => {
+  await engine.restartFromBeginning();
+  refreshTransportUI();
+});
+
+dom.seekSlider.addEventListener('pointerdown', () => {
+  state.isSeeking = true;
+});
+
+dom.seekSlider.addEventListener('input', () => {
+  state.isSeeking = true;
+  const t = parseFloat(dom.seekSlider.value) || 0;
+  dom.timeCurrent.textContent = formatTime(t);
+  engine.seek(t);
+  const track = getSelectedTrack();
+  if (track) {
+    syncPositionInputs(track.currentPos);
+  }
+});
+
+const finishSeek = () => {
+  state.isSeeking = false;
+};
+dom.seekSlider.addEventListener('pointerup', finishSeek);
+dom.seekSlider.addEventListener('change', finishSeek);
+
+dom.sliderMasterVolume.addEventListener('input', () => {
+  const pct = parseInt(dom.sliderMasterVolume.value, 10);
+  engine.setMasterVolume(pct / 100);
+  dom.valMasterVolume.textContent = `${pct}%`;
+});
+
+// ==================== 再生空間モードのセンサー＆視点リセット ====================
+dom.btnEnableSensor.addEventListener('click', async () => {
+  if (spaceView.sensorActive) {
+    spaceView.disableSensor();
+    dom.btnEnableSensor.textContent = 'センサー連動';
+    dom.btnEnableSensor.classList.remove('btn-toggle', 'active');
+    dom.sensorNotice.textContent = 'センサー連動をオフにしました。画面をスワイプして見回せます。';
+  } else {
+    await spaceView.enableSensor();
+  }
+});
+
+dom.btnResetView.addEventListener('click', () => {
+  spaceView.resetView();
+});
+
+// ==================== ヘルプモーダル ====================
+function openHelp() {
+  dom.helpModal.classList.remove('hidden');
+}
+
+function closeHelp() {
+  dom.helpModal.classList.add('hidden');
+}
+
+dom.btnHelp.addEventListener('click', openHelp);
+dom.btnCloseHelp.addEventListener('click', closeHelp);
+dom.btnOkHelp.addEventListener('click', closeHelp);
+dom.helpModal.addEventListener('click', (e) => {
+  if (e.target === dom.helpModal) closeHelp();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !dom.helpModal.classList.contains('hidden')) {
+    closeHelp();
+  }
+});
+
+// ==================== リサイズ・アンロード・描画ループ ====================
+window.addEventListener('resize', () => {
+  placementView.resize();
+  spaceView.resize();
+});
+
+window.addEventListener('beforeunload', () => {
+  spaceView.disableSensor();
+  engine.dispose();
+});
+
+let lastFrameTime = performance.now();
+
+function animationLoop(now) {
+  const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
+  lastFrameTime = now;
+
+  const currentTime = engine.getCurrentTime();
+  const skipTrackId = state.isPadDragging ? state.selectedTrackId : null;
+
+  if (engine.tracks.length > 0) {
+    engine.updateSpatialPositions(currentTime, skipTrackId);
+  }
+
+  // 再生中はシークバーと選択中音源の座標表示をリアルタイム更新
+  if (engine.isPlaying) {
+    refreshTransportUI();
+    const selected = getSelectedTrack();
+    if (selected && !state.isPadDragging && selected.trajectory.hasTrajectory()) {
+      syncPositionInputs(selected.currentPos);
+    }
+  } else if (!dom.iconPause.classList.contains('hidden')) {
+    // 非ループ再生終了時にアイコン表示を復帰
+    refreshTransportUI();
+  }
+
+  if (state.mode === 'placement') {
+    placementView.render(engine.tracks, state.selectedTrackId, engine.isPlaying, dt);
+  } else {
+    spaceView.render(engine.tracks, state.selectedTrackId, engine.isPlaying, dt);
+  }
+
+  requestAnimationFrame(animationLoop);
+}
+
+// 初期化
+refreshAllUI();
+requestAnimationFrame(() => {
+  placementView.resize();
+  spaceView.resize();
+  requestAnimationFrame(animationLoop);
+});

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#F7F7F8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <title>Luma</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-name">Luma</span>
+      </div>
+
+      <nav class="mode-switch" role="tablist" aria-label="画面モード切替">
+        <button
+          id="tab-placement"
+          class="mode-btn active"
+          role="tab"
+          aria-selected="true"
+          data-mode="placement"
+          type="button"
+        >音源配置</button>
+        <button
+          id="tab-space"
+          class="mode-btn"
+          role="tab"
+          aria-selected="false"
+          data-mode="space"
+          type="button"
+        >再生空間</button>
+      </nav>
+
+      <button id="btn-help" class="help-trigger" type="button" aria-label="使い方を開く" title="使い方">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/>
+          <path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.8c0 1.7-2.4 2.2-2.4 3.6"/>
+          <circle cx="12" cy="17.2" r="0.6" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
+    </header>
+
+    <!-- 共通の非表示ファイル入力（labelから直接開く） -->
+    <input
+      id="audio-file-input"
+      class="sr-file-input"
+      type="file"
+      accept="audio/*"
+      multiple
+    >
+
+    <!-- 読み込み進捗・エラー通知 -->
+    <div id="status-area" class="status-area" aria-live="polite">
+      <div id="load-progress" class="notice notice-progress hidden">
+        <div class="notice-row">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="load-progress-text">読み込み中…</span>
+        </div>
+        <div class="progress-track">
+          <div id="load-progress-bar" class="progress-bar"></div>
+        </div>
+      </div>
+
+      <div id="load-error" class="notice notice-error hidden" role="alert">
+        <div class="notice-error-body">
+          <strong class="notice-error-title">読み込めないファイルがありました</strong>
+          <ul id="load-error-list" class="error-list"></ul>
+        </div>
+        <div class="notice-error-actions">
+          <label for="audio-file-input" id="btn-retry-file" class="btn btn-sm btn-solid">別のファイルを選ぶ</label>
+          <button id="btn-close-error" class="btn btn-sm btn-ghost" type="button">閉じる</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- メインコンテンツ -->
+    <main class="app-main">
+      <!-- ==================== 1. 音源配置モード ==================== -->
+      <section id="view-placement" class="mode-view active" aria-label="音源配置モード">
+        <div class="placement-layout">
+          <!-- 左／主役カラム：音源一覧 ＋ 円形操作パッド -->
+          <div class="placement-stage">
+            <!-- 音源ストリップ -->
+            <div class="strip-section">
+              <div class="section-bar">
+                <div class="section-heading">
+                  <h2 class="section-title">音源</h2>
+                  <span id="track-count" class="count-num">0</span>
+                </div>
+                <label for="audio-file-input" id="btn-add-audio" class="btn btn-sm btn-solid btn-add-audio">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                  </svg>
+                  <span>音声を追加</span>
+                </label>
+              </div>
+              <div id="track-list" class="track-list" role="listbox" aria-label="読み込み済み音源一覧">
+                <div class="empty-tracks">
+                  端末から音声ファイル（MP3 / WAV / M4A など）を追加してください。
+                </div>
+              </div>
+            </div>
+
+            <!-- 空間配置パッド -->
+            <div class="pad-stage">
+              <!-- 視聴モード / 記録モード 切替バー（デフォルト: 視聴） -->
+              <div class="pad-mode-bar">
+                <div class="pad-mode-toggle" role="group" aria-label="パッド操作モード">
+                  <button
+                    id="btn-pad-listen"
+                    class="pad-mode-btn active"
+                    data-pad-mode="listen"
+                    type="button"
+                    aria-pressed="true"
+                  >視聴</button>
+                  <button
+                    id="btn-pad-record"
+                    class="pad-mode-btn"
+                    data-pad-mode="record"
+                    type="button"
+                    aria-pressed="false"
+                  >
+                    <span class="rec-dot" aria-hidden="true"></span>
+                    <span>記録</span>
+                  </button>
+                </div>
+                <span id="pad-hint" class="pad-hint">軌跡を保護して試聴</span>
+                <span id="rec-badge" class="rec-indicator hidden">記録中</span>
+              </div>
+
+              <div class="pad-canvas-wrap">
+                <canvas id="placement-canvas" class="pad-canvas" aria-label="音源配置用円形パッド"></canvas>
+              </div>
+
+              <!-- 座標リードアウト -->
+              <div class="coord-strip" aria-label="選択中音源の座標">
+                <div class="coord-cell">
+                  <span class="coord-label">方位</span>
+                  <strong id="readout-azimuth">0°</strong>
+                </div>
+                <div class="coord-cell">
+                  <span class="coord-label">仰角</span>
+                  <strong id="readout-elevation">0°</strong>
+                </div>
+                <div class="coord-cell">
+                  <span class="coord-label">距離</span>
+                  <strong id="readout-distance">1.20m</strong>
+                </div>
+              </div>
+
+              <!-- 代表位置プリセット -->
+              <div class="preset-bar" role="group" aria-label="代表位置へ移動">
+                <button class="preset-btn" data-preset="left-ear" type="button">左耳元</button>
+                <button class="preset-btn" data-preset="front" type="button">正面</button>
+                <button class="preset-btn" data-preset="right-ear" type="button">右耳元</button>
+                <button class="preset-btn" data-preset="overhead" type="button">頭上</button>
+                <button class="preset-btn" data-preset="back" type="button">背面</button>
+              </div>
+
+              <!-- 軌跡操作 -->
+              <div class="trajectory-line">
+                <span id="trajectory-status" class="trajectory-status">軌跡 未記録</span>
+                <div class="trajectory-actions">
+                  <button id="btn-undo-traj" class="btn btn-sm btn-ghost" type="button" disabled>取り消し</button>
+                  <button id="btn-clear-traj" class="btn btn-sm btn-ghost" type="button" disabled>消去</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右／調整カラム：パラメータ -->
+          <aside id="track-editor-panel" class="fader-rack disabled-panel" aria-label="選択中の音源設定">
+            <div class="section-bar rack-header">
+              <h2 class="section-title">音源設定</h2>
+              <div class="rack-actions">
+                <button id="btn-track-loop" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">ループ</button>
+                <button id="btn-track-mute" class="btn btn-sm btn-ghost" type="button" aria-pressed="false">消音</button>
+                <button id="btn-track-delete" class="btn btn-sm btn-danger-ghost" type="button">削除</button>
+              </div>
+            </div>
+
+            <div class="fader-field">
+              <label class="field-label" for="input-track-name">名前</label>
+              <input id="input-track-name" class="text-input" type="text" placeholder="音源を選ぶと編集できます" maxlength="40">
+            </div>
+
+            <div class="fader-row">
+              <div class="fader-meta">
+                <label class="field-label" for="slider-track-volume">音量</label>
+                <span id="val-track-volume" class="fader-val">100%</span>
+              </div>
+              <input id="slider-track-volume" class="range-input" type="range" min="0" max="150" step="1" value="100">
+            </div>
+
+            <div class="fader-row">
+              <div class="fader-meta">
+                <label class="field-label" for="slider-azimuth">方位角</label>
+                <span id="val-azimuth" class="fader-val">0°</span>
+              </div>
+              <input id="slider-azimuth" class="range-input" type="range" min="-180" max="180" step="1" value="0">
+            </div>
+
+            <div class="fader-row">
+              <div class="fader-meta">
+                <label class="field-label" for="slider-elevation">仰角</label>
+                <span id="val-elevation" class="fader-val">0°</span>
+              </div>
+              <input id="slider-elevation" class="range-input" type="range" min="-90" max="90" step="1" value="0">
+            </div>
+
+            <div class="fader-row">
+              <div class="fader-meta">
+                <label class="field-label" for="slider-distance">距離</label>
+                <span id="val-distance" class="fader-val">1.20m</span>
+              </div>
+              <input id="slider-distance" class="range-input" type="range" min="0.2" max="2.0" step="0.02" value="1.2">
+            </div>
+
+            <div class="fader-row">
+              <div class="fader-meta">
+                <label class="field-label">空間の響き</label>
+              </div>
+              <div class="room-preset-bar" role="group" aria-label="空間の響きプリセット">
+                <button class="room-btn active" data-room="chamber" type="button" aria-pressed="true">静かな部屋</button>
+                <button class="room-btn" data-room="intimate" type="button" aria-pressed="false">耳元</button>
+                <button class="room-btn" data-room="canopy" type="button" aria-pressed="false">広い天蓋</button>
+                <button class="room-btn" data-room="dry" type="button" aria-pressed="false">無響</button>
+              </div>
+            </div>
+
+            <p class="rack-note">
+              シークで時刻を合わせてから調整すると、その時刻の位置を修正できます。
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== 2. 再生空間モード ==================== -->
+      <section id="view-space" class="mode-view" aria-label="再生空間モード">
+        <div class="space-stage">
+          <canvas id="space-canvas" class="space-canvas" aria-label="立体音響再生空間ビュー"></canvas>
+
+          <!-- 上部操作バー -->
+          <div class="space-hud-top">
+            <div class="space-hud-left">
+              <div class="view-readout" aria-label="現在の視点角度">
+                <span class="view-readout-item">方位 <strong id="space-yaw">0°</strong></span>
+                <span class="view-sep" aria-hidden="true"></span>
+                <span class="view-readout-item">仰角 <strong id="space-pitch">0°</strong></span>
+              </div>
+              <div class="room-preset-bar room-preset-compact" role="group" aria-label="空間の響き切替">
+                <button class="room-btn active" data-room="chamber" type="button" aria-pressed="true">部屋</button>
+                <button class="room-btn" data-room="intimate" type="button" aria-pressed="false">耳元</button>
+                <button class="room-btn" data-room="canopy" type="button" aria-pressed="false">天蓋</button>
+                <button class="room-btn" data-room="dry" type="button" aria-pressed="false">無響</button>
+              </div>
+            </div>
+
+            <div class="space-hud-actions">
+              <button id="btn-enable-sensor" class="btn btn-sm btn-surface" type="button">センサー</button>
+              <button id="btn-reset-view" class="btn btn-sm btn-surface" type="button">視点リセット</button>
+            </div>
+          </div>
+
+          <!-- センサー状態・スワイプ案内 -->
+          <div id="sensor-notice" class="sensor-notice">
+            「センサー」で端末の向きに連動。スワイプでも見回せます。
+          </div>
+
+          <!-- 音源未登録時の案内 -->
+          <div id="space-empty-overlay" class="space-empty-overlay">
+            <p>音源がまだありません</p>
+            <label for="audio-file-input" class="btn btn-solid">音声を追加</label>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 下部固定：再生コントロールバー（|◁ ▷ / || 記号UI） -->
+    <footer class="transport-bar" aria-label="再生コントロール">
+      <div class="transport-seek-row">
+        <span id="time-current" class="time-label">0:00</span>
+        <input
+          id="seek-slider"
+          class="seek-input"
+          type="range"
+          min="0"
+          max="100"
+          step="0.05"
+          value="0"
+          aria-label="再生位置シーク"
+          disabled
+        >
+        <span id="time-total" class="time-label">0:00</span>
+      </div>
+
+      <div class="transport-main-row">
+        <div class="transport-buttons">
+          <button id="btn-restart" class="transport-icon-btn" type="button" aria-label="先頭から再生" title="先頭から再生" disabled>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="6" y1="5" x2="6" y2="19"/>
+              <polygon points="18,6 9,12 18,18"/>
+            </svg>
+          </button>
+
+          <button id="btn-play-pause" class="transport-play-btn" type="button" aria-label="再生" title="再生" disabled>
+            <svg id="icon-play" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="7,5 19,12 7,19"/>
+            </svg>
+            <svg id="icon-pause" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <line x1="8.5" y1="5.5" x2="8.5" y2="18.5"/>
+              <line x1="15.5" y1="5.5" x2="15.5" y2="18.5"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="master-volume-wrap">
+          <svg class="vol-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+          </svg>
+          <input
+            id="slider-master-volume"
+            class="range-input range-compact"
+            type="range"
+            min="0"
+            max="150"
+            step="1"
+            value="85"
+            aria-label="全体音量"
+          >
+          <span id="val-master-volume" class="master-vol-val">85%</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ヘルプモーダル -->
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="help-title">Luma の使い方</h2>
+        <button id="btn-close-help" class="btn btn-sm btn-ghost" type="button" aria-label="閉じる">閉じる</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-lead">イヤホンまたはヘッドホンでお聴きください。音声は端末内のみで処理されます。</p>
+        <ol class="help-steps">
+          <li><strong>音声を追加</strong>：端末内の MP3 / WAV / M4A ファイルを選びます（複数選択可）。</li>
+          <li><strong>視聴モード（初期状態）</strong>：既存の軌跡を壊さずに試聴できます。軌跡がない音源はパッドで位置を動かして聴き比べできます。</li>
+          <li><strong>記録モード</strong>：「記録」に切り替えて再生中にパッドを動かすと、時間に合わせて移動軌跡が自動記録されます。</li>
+          <li><strong>再生空間モード</strong>：半球グリッドと右下の鳥瞰図で音源の動きを確認できます。「センサー」で端末の向きに連動し、「視点リセット」で正面を合わせられます。</li>
+        </ol>
+        <p class="help-note">ページを再読み込みすると、読み込んだ音源と編集内容はリセットされます。</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-ok-help" class="btn btn-solid" type="button">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
