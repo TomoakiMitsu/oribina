@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=21';
-import { PlacementPadView } from './placement-view.js?v=21';
-import { SpaceView } from './space-view.js?v=21';
-import { ProTimelineView } from './pro-timeline.js?v=21';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=21';
+import { SpatialAudioEngine } from './audio-engine.js?v=22';
+import { PlacementPadView } from './placement-view.js?v=22';
+import { SpaceView } from './space-view.js?v=22';
+import { ProTimelineView } from './pro-timeline.js?v=22';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=22';
 
 const engine = new SpatialAudioEngine();
 
@@ -571,20 +571,29 @@ function renderTrackList() {
     badges.className = 'track-badges';
     if (track.trajectory.hasTrajectory()) {
       const p = document.createElement('span');
-      p.className = 'mini-pill traj';
-      p.textContent = '軌跡あり';
+      p.className = 'status-icon traj';
+      p.title = '軌跡あり';
+      p.setAttribute('aria-label', '軌跡あり');
+      p.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18c4-10 12 4 16-12"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>';
       badges.appendChild(p);
     }
     if (track.loop) {
       const p = document.createElement('span');
-      p.className = 'mini-pill';
-      p.textContent = 'ループ';
+      p.className = 'status-icon';
+      p.title = 'ループ ON';
+      p.setAttribute('aria-label', 'ループ ON');
+      p.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
       badges.appendChild(p);
     }
     if (track.muted) {
       const p = document.createElement('span');
-      p.className = 'mini-pill muted';
-      p.textContent = '消音';
+      p.className = 'status-icon muted';
+      p.title = '消音中';
+      p.setAttribute('aria-label', '消音中');
+      p.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
       badges.appendChild(p);
     }
 

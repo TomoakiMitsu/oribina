@@ -16,7 +16,7 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=21';
+} from './trajectory.js?v=22';
 
 let trackIdCounter = 1;
 
