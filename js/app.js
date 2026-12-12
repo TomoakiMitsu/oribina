@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=20';
-import { PlacementPadView } from './placement-view.js?v=20';
-import { SpaceView } from './space-view.js?v=20';
-import { ProTimelineView } from './pro-timeline.js?v=20';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=20';
+import { SpatialAudioEngine } from './audio-engine.js?v=21';
+import { PlacementPadView } from './placement-view.js?v=21';
+import { SpaceView } from './space-view.js?v=21';
+import { ProTimelineView } from './pro-timeline.js?v=21';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=21';
 
 const engine = new SpatialAudioEngine();
 
@@ -90,6 +90,8 @@ const dom = {
   editorPanel: document.getElementById('track-editor-panel'),
   btnTrackLoop: document.getElementById('btn-track-loop'),
   btnTrackMute: document.getElementById('btn-track-mute'),
+  iconTrackVol: document.getElementById('icon-track-vol'),
+  iconTrackMuted: document.getElementById('icon-track-muted'),
   btnTrackDelete: document.getElementById('btn-track-delete'),
   inputTrackName: document.getElementById('input-track-name'),
   sliderTrackVolume: document.getElementById('slider-track-volume'),
@@ -698,11 +700,15 @@ function refreshEditorPanel() {
 
   dom.btnTrackLoop.classList.toggle('active', track.loop);
   dom.btnTrackLoop.setAttribute('aria-pressed', String(track.loop));
-  dom.btnTrackLoop.textContent = track.loop ? 'ループ' : 'ループ OFF';
+  dom.btnTrackLoop.setAttribute('aria-label', track.loop ? 'ループ ON' : 'ループ OFF');
+  dom.btnTrackLoop.setAttribute('title', track.loop ? 'ループ ON' : 'ループ OFF');
 
-  dom.btnTrackMute.classList.toggle('active', track.muted);
+  dom.btnTrackMute.classList.toggle('btn-mute-active', track.muted);
   dom.btnTrackMute.setAttribute('aria-pressed', String(track.muted));
-  dom.btnTrackMute.textContent = track.muted ? '消音中' : '消音';
+  dom.btnTrackMute.setAttribute('aria-label', track.muted ? '消音中（クリックで解除）' : '消音');
+  dom.btnTrackMute.setAttribute('title', track.muted ? '消音中（クリックで解除）' : '消音');
+  dom.iconTrackVol.classList.toggle('hidden', track.muted);
+  dom.iconTrackMuted.classList.toggle('hidden', !track.muted);
 
   syncPositionInputs(track.currentPos);
   updateTrajectoryControls();

@@ -419,6 +419,19 @@ label:focus-visible {
   font-size: 12px;
 }
 
+.btn-icon-sq {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.btn-mute-active {
+  background: var(--rec-dim);
+  border-color: rgba(201, 65, 77, 0.35);
+  color: var(--rec-text);
+}
+
 /* ==================== メイン領域 ==================== */
 .app-main {
   flex: 1 1 auto;

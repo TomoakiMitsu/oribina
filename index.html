@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0D0E10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <title>Oribina</title>
-  <link rel="stylesheet" href="styles.css?v=20">
+  <link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
   <div class="app-shell">
@@ -238,9 +238,35 @@
             <div class="section-bar rack-header">
               <h2 class="section-title">音源設定</h2>
               <div class="rack-actions">
-                <button id="btn-track-loop" class="btn btn-sm btn-toggle active" type="button" aria-pressed="true">ループ</button>
-                <button id="btn-track-mute" class="btn btn-sm btn-ghost" type="button" aria-pressed="false">消音</button>
-                <button id="btn-track-delete" class="btn btn-sm btn-danger-ghost" type="button">削除</button>
+                <button id="btn-track-loop" class="btn btn-icon-sq btn-toggle active" type="button" aria-pressed="true" aria-label="ループ ON" title="ループ ON">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="17 1 21 5 17 9"/>
+                    <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                    <polyline points="7 23 3 19 7 15"/>
+                    <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                  </svg>
+                </button>
+                <button id="btn-track-mute" class="btn btn-icon-sq btn-ghost" type="button" aria-pressed="false" aria-label="消音" title="消音">
+                  <svg id="icon-track-vol" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+                    <path d="M18.8 5.8a9 9 0 0 1 0 12.4"/>
+                  </svg>
+                  <svg id="icon-track-muted" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                    <line x1="22" y1="9" x2="16" y2="15"/>
+                    <line x1="16" y1="9" x2="22" y2="15"/>
+                  </svg>
+                </button>
+                <button id="btn-track-delete" class="btn btn-icon-sq btn-danger-ghost" type="button" aria-label="削除" title="削除">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                    <path d="M10 11v6"/>
+                    <path d="M14 11v6"/>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                  </svg>
+                </button>
               </div>
             </div>
 
@@ -399,7 +425,15 @@
               <div class="pro-pane-header">
                 <span class="pro-pane-title">インスペクター</span>
                 <div class="rack-actions">
-                  <button id="btn-pro-delete-track" class="btn btn-sm btn-danger-ghost" type="button">トラック削除</button>
+                  <button id="btn-pro-delete-track" class="btn btn-icon-sq btn-danger-ghost" type="button" aria-label="トラック削除" title="トラック削除">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6"/>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                      <path d="M10 11v6"/>
+                      <path d="M14 11v6"/>
+                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                    </svg>
+                  </button>
                 </div>
               </div>
 
@@ -490,7 +524,15 @@
                   <span>音声を追加</span>
                 </label>
                 <button id="btn-pro-split" class="btn btn-sm btn-surface" type="button" title="再生位置でクリップを分割 (Cキー)" disabled>✂ 分割</button>
-                <button id="btn-pro-delete-clip" class="btn btn-sm btn-danger-ghost" type="button" title="選択中の音声クリップを削除" disabled>クリップ削除</button>
+                <button id="btn-pro-delete-clip" class="btn btn-icon-sq btn-danger-ghost" type="button" aria-label="クリップ削除" title="選択中の音声クリップを削除" disabled>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                    <path d="M10 11v6"/>
+                    <path d="M14 11v6"/>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                  </svg>
+                </button>
                 <button id="btn-pro-add-key" class="btn btn-sm btn-surface" type="button" disabled>◆ キー追加</button>
                 <button id="btn-pro-del-key" class="btn btn-sm btn-ghost" type="button" disabled>キー削除</button>
                 <button id="btn-pro-undo" class="btn btn-sm btn-surface" type="button" title="直前の編集を元に戻す (Cmd/Ctrl+Z)" disabled>↩ 戻る</button>
@@ -602,6 +644,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20"></script>
+  <script type="module" src="js/app.js?v=21"></script>
 </body>
 </html>

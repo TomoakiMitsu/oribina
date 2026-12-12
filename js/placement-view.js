@@ -14,7 +14,7 @@ import {
   clamp,
   wrapAngle,
   drawTrackShape,
-} from './trajectory.js?v=20';
+} from './trajectory.js?v=21';
 
 const TILT_RAD = 34 * DEG_TO_RAD;
 const SIN_TILT = Math.sin(TILT_RAD);
