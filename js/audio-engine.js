@@ -16,7 +16,7 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=19';
+} from './trajectory.js?v=20';
 
 let trackIdCounter = 1;
 
@@ -64,17 +64,17 @@ export const ROOM_PRESETS = {
     id: 'bath',
     label: '浴室',
     roomDim: [2.2, 2.3, 2.6], // 実際の浴室サイズに近い反射間隔
-    decaySec: 0.85,
-    wetGain: 0.28,
-    preDelayMs: 8,
-    dampingHz: 4200,
+    decaySec: 1.35,
+    wetGain: 0.62,
+    preDelayMs: 9,
+    dampingHz: 5400,
     proximityBoostDb: 2.4,
     maxAirHz: 20000,
-    minSend: 0.14,
-    maxSend: 0.42,
-    tailScale: 0.11,
-    earlyScale: 1.15,
-    decayPower: 2.6,
+    minSend: 0.28,
+    maxSend: 0.68,
+    tailScale: 0.20,
+    earlyScale: 1.75,
+    decayPower: 2.1,
   },
   futon: {
     id: 'futon',
