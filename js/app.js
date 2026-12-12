@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=15';
-import { PlacementPadView } from './placement-view.js?v=15';
-import { SpaceView } from './space-view.js?v=15';
-import { ProTimelineView } from './pro-timeline.js?v=15';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=15';
+import { SpatialAudioEngine } from './audio-engine.js?v=16';
+import { PlacementPadView } from './placement-view.js?v=16';
+import { SpaceView } from './space-view.js?v=16';
+import { ProTimelineView } from './pro-timeline.js?v=16';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=16';
 
 const engine = new SpatialAudioEngine();
 
@@ -457,7 +457,16 @@ dom.fileInput.addEventListener('change', async (e) => {
       dom.loadProgressBar.style.width = `${pct}%`;
 
       try {
-        const track = await engine.addAudioFile(file);
+        const isPro = state.mode === 'pro';
+        // Pro編集で同名トラックを追加する場合、先行トラックが意図せずループ重複しないよう自動解除
+        if (isPro) {
+          for (const existing of engine.tracks) {
+            if (existing.fileName === file.name && existing.loop) {
+              engine.setTrackLoop(existing, false);
+            }
+          }
+        }
+        const track = await engine.addAudioFile(file, { loop: !isPro });
         lastAddedTrack = track;
         // 1件成功するごとに一覧・空間図へ即時反映
         if (!state.selectedTrackId) {

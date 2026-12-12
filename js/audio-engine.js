@@ -16,7 +16,7 @@ import {
   TRACK_SHAPES,
   DEG_TO_RAD,
   clamp,
-} from './trajectory.js?v=15';
+} from './trajectory.js?v=16';
 
 let trackIdCounter = 1;
 
@@ -294,12 +294,13 @@ export class SpatialAudioEngine {
       const reverbSendGain = ctx.createGain();
       reverbSendGain.gain.value = 0.2;
 
+      // 接続：パンニング後の立体音を空間反射へ送ることで左右の定位分離を維持
       gainNode.connect(proximityFilter);
       proximityFilter.connect(airFilter);
       airFilter.connect(elevationFilter);
       elevationFilter.connect(pannerNode);
       pannerNode.connect(this.masterGain);
-      airFilter.connect(reverbSendGain);
+      pannerNode.connect(reverbSendGain);
       reverbSendGain.connect(this.roomConvolver);
 
       const trajectory = new TrajectoryStore(item.basePos);
@@ -431,7 +432,7 @@ export class SpatialAudioEngine {
   /**
    * 音声ファイルを読み込み、デコードしてトラックとして登録する
    */
-  async addAudioFile(file) {
+  async addAudioFile(file, options = {}) {
     if (!file) {
       throw new Error('ファイルが選択されていません');
     }
@@ -457,25 +458,25 @@ export class SpatialAudioEngine {
       throw new Error('端末からファイルデータを読み取れませんでした');
     }
 
-    return this.addAudioArrayBuffer(rawBuffer, file.name);
+    return this.addAudioArrayBuffer(rawBuffer, file.name, null, options);
   }
 
   /**
    * URLからサンプル音声を取得して登録する（起動時の初期サンプル用）
    */
-  async addAudioFromUrl(url, displayName, fileName = 'sample.mp3') {
+  async addAudioFromUrl(url, displayName, fileName = 'sample.mp3', options = {}) {
     const res = await fetch(url);
     if (!res.ok) {
       throw new Error(`サンプル音源の取得に失敗しました (${res.status})`);
     }
     const rawBuffer = await res.arrayBuffer();
-    return this.addAudioArrayBuffer(rawBuffer, fileName, displayName);
+    return this.addAudioArrayBuffer(rawBuffer, fileName, displayName, options);
   }
 
   /**
    * ArrayBuffer をデコードしてトラックとして登録する共通処理
    */
-  async addAudioArrayBuffer(rawBuffer, fileName, customDisplayName = null) {
+  async addAudioArrayBuffer(rawBuffer, fileName, customDisplayName = null, options = {}) {
     if (!rawBuffer || rawBuffer.byteLength === 0) {
       throw new Error('ファイルの内容が空でした');
     }
@@ -545,15 +546,13 @@ export class SpatialAudioEngine {
     const reverbSendGain = ctx.createGain();
     reverbSendGain.gain.value = 0.25;
 
-    // 接続：ドライ立体経路
+    // 接続：ドライ立体経路 ＋ パンニング後の空間反射センド（左右定位の分離を保持）
     gainNode.connect(proximityFilter);
     proximityFilter.connect(airFilter);
     airFilter.connect(elevationFilter);
     elevationFilter.connect(pannerNode);
     pannerNode.connect(this.masterGain);
-
-    // 接続：空間反射センド経路（空気減衰後の音を送ることで自然な奥行きに）
-    airFilter.connect(reverbSendGain);
+    pannerNode.connect(reverbSendGain);
     reverbSendGain.connect(this.roomConvolver);
 
     const trajectory = new TrajectoryStore({
@@ -561,6 +560,8 @@ export class SpatialAudioEngine {
       elevation: 0,
       distance: 1.2,
     });
+
+    const defaultLoop = options.loop !== undefined ? Boolean(options.loop) : true;
 
     const track = {
       id: `track-${trackIdCounter++}`,
@@ -573,7 +574,7 @@ export class SpatialAudioEngine {
       audioBuffer,
       volume: 1.0,
       muted: false,
-      loop: true,
+      loop: defaultLoop,
       color,
       shape,
       trajectory,
@@ -842,7 +843,7 @@ export class SpatialAudioEngine {
     airFilter.connect(elevationFilter);
     elevationFilter.connect(pannerNode);
     pannerNode.connect(this.masterGain);
-    airFilter.connect(reverbSendGain);
+    pannerNode.connect(reverbSendGain);
     reverbSendGain.connect(this.roomConvolver);
 
     const nextStyleIdx = trackIdCounter - 1;
@@ -975,7 +976,7 @@ export class SpatialAudioEngine {
       airFilter.connect(elevationFilter);
       elevationFilter.connect(pannerNode);
       pannerNode.connect(masterGain);
-      airFilter.connect(reverbSend);
+      pannerNode.connect(reverbSend);
       reverbSend.connect(roomConvolver);
 
       // 軌跡・フィルタをタイムラインに沿ってオートメーション登録
@@ -1049,10 +1050,17 @@ export class SpatialAudioEngine {
 
     const rawTime = this.playbackOffset + elapsed;
     const anyLoop = this.tracks.some((t) => t.loop);
-    if (anyLoop) {
-      return rawTime % total;
-    }
     if (rawTime >= total) {
+      if (anyLoop) {
+        // タイムライン末尾に達したら全トラックを 0 秒基準で再スケジュール
+        const wrapped = rawTime % total;
+        this.playbackOffset = wrapped;
+        this.playStartContextTime = this.ctx.currentTime;
+        for (const t of this.tracks) {
+          this.startTrackSource(t, wrapped);
+        }
+        return wrapped;
+      }
       this.pause();
       this.playbackOffset = total;
       return total;
@@ -1157,9 +1165,8 @@ export class SpatialAudioEngine {
 
   setTrackLoop(track, loop) {
     track.loop = Boolean(loop);
-    if (track.sourceNode) {
-      track.sourceNode.loop = track.loop;
-    } else if (this.isPlaying && track.loop) {
+    if (this.isPlaying) {
+      // loop 切替時は再生ソースを再構築してクリップ終了後の再生/停止を確実に反映
       this.startTrackSource(track, this.getCurrentTime());
     }
   }

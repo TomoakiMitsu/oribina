@@ -7,7 +7,7 @@
  * - ズーム（px/秒）・グリッドスナップ・ライト/ダークテーマ自動追従
  */
 
-import { formatTime, drawTrackShape } from './trajectory.js?v=15';
+import { formatTime, drawTrackShape } from './trajectory.js?v=16';
 
 const RULER_H = 28;
 const AUDIO_H = 54; // 上段：音声波形クリップ
@@ -610,6 +610,34 @@ export class ProTimelineView {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(shortName, clipX + 6, clipY + 7);
+      }
+
+      // ループON時はクリップ右端以降も鳴り続けることが一目で分かるよう点線バーを表示
+      if (track.loop && clipX + clipW < w - 8) {
+        const loopX = clipX + clipW + 2;
+        const loopW = Math.max(0, w - loopX - 6);
+        if (loopW > 12) {
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          this.roundRect(ctx, loopX, clipY + 2, loopW, clipH - 4, 4);
+          ctx.fillStyle = visColor;
+          ctx.globalAlpha = dark ? 0.07 : 0.06;
+          ctx.fill();
+          ctx.strokeStyle = visColor;
+          ctx.globalAlpha = 0.35;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (loopW > 64) {
+            ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+            ctx.fillStyle = text2;
+            ctx.globalAlpha = 0.85;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('↻ ループ継続（Lで解除）', loopX + 8, clipY + clipH * 0.5);
+          }
+          ctx.restore();
+        }
       }
 
       // ========== 下段：キーフレーム専用レーン ==========
