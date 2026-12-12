@@ -181,49 +181,82 @@ label:focus-visible {
   gap: 2px;
 }
 
-.mode-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-2);
-  padding: 5px 14px;
+.mode-tab-item {
+  display: inline-flex;
+  align-items: center;
   border-radius: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-  white-space: nowrap;
+  transition: background 0.15s ease;
 }
 
-.mode-btn.active {
+.mode-tab-item:has(.mode-btn.active) {
   background: var(--bg-1);
-  color: var(--text-1);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
-  .mode-btn.active {
+  .mode-tab-item:has(.mode-btn.active) {
     background: var(--bg-3);
     box-shadow: none;
   }
 }
 
-.help-trigger {
-  width: 34px;
-  height: 34px;
+.mode-btn {
   border: none;
   background: transparent;
   color: var(--text-2);
-  border-radius: 8px;
+  padding: 5px 4px 5px 10px;
+  border-radius: 6px 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease;
+  white-space: nowrap;
+}
+
+.mode-btn.active {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.tab-help-btn {
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 2px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
-.help-trigger:hover,
-.help-trigger:active {
+.tab-help-btn:hover,
+.tab-help-btn:active {
   color: var(--text-1);
-  background: var(--bg-2);
+  border-color: var(--teal);
+  background: var(--teal-dim);
+}
+
+.header-spacer {
+  min-width: 16px;
+}
+
+@media (min-width: 640px) {
+  .mode-btn {
+    padding: 5px 6px 5px 13px;
+    font-size: 13px;
+  }
+  .header-spacer {
+    min-width: 56px;
+  }
 }
 
 /* ==================== 通知 ==================== */
@@ -1234,9 +1267,15 @@ label:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 12px;
+}
+
+.modal-header .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .modal-header h2 {

@@ -14,7 +14,7 @@ import {
   clamp,
   wrapAngle,
   sphericalToCartesian,
-} from './trajectory.js?v=11';
+} from './trajectory.js?v=12';
 
 const FOV_DEG = 78;
 

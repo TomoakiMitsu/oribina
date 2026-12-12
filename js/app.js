@@ -7,11 +7,11 @@
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=11';
-import { PlacementPadView } from './placement-view.js?v=11';
-import { SpaceView } from './space-view.js?v=11';
-import { ProTimelineView } from './pro-timeline.js?v=11';
-import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=11';
+import { SpatialAudioEngine } from './audio-engine.js?v=12';
+import { PlacementPadView } from './placement-view.js?v=12';
+import { SpaceView } from './space-view.js?v=12';
+import { ProTimelineView } from './pro-timeline.js?v=12';
+import { PRESET_POSITIONS, formatTime } from './trajectory.js?v=12';
 
 const engine = new SpatialAudioEngine();
 
@@ -94,8 +94,11 @@ const dom = {
   sliderMasterVolume: document.getElementById('slider-master-volume'),
   valMasterVolume: document.getElementById('val-master-volume'),
 
-  btnHelp: document.getElementById('btn-help'),
   helpModal: document.getElementById('help-modal'),
+  helpTitle: document.getElementById('help-title'),
+  helpLead: document.getElementById('help-lead'),
+  helpSteps: document.getElementById('help-steps'),
+  helpNote: document.getElementById('help-note'),
   btnCloseHelp: document.getElementById('btn-close-help'),
   btnOkHelp: document.getElementById('btn-ok-help'),
 
@@ -981,8 +984,59 @@ dom.btnResetView.addEventListener('click', () => {
   spaceView.resetView();
 });
 
-// ==================== ヘルプモーダル ====================
-function openHelp() {
+// ==================== タブ別ヘルプモーダル ====================
+const TAB_HELP_CONTENT = {
+  placement: {
+    title: '「音源配置」の使い方',
+    lead: 'イヤホン・ヘッドホンを装着してお使いください。音声ファイルは端末内のみで処理され、外部へ送信されません。',
+    steps: [
+      { head: '音声を追加する', body: '「＋ 音声を追加」から端末内の MP3 / WAV / M4A ファイルを選べます（複数選択可）。初期状態ではサンプル音源が入っています。' },
+      { head: '視聴モードと記録モード', body: '初期状態の「視聴」では既存の軌跡を上書きせず安全に試聴できます。「記録」に切り替えて再生中にパッドを動かすと、時間に合わせて移動軌跡が自動記録されます。' },
+      { head: '2D と 3D天蓋の切替', body: '「2D」は方位と距離（最大2m）、「3D天蓋」は方位と仰角を立体的に操作できます。3D天蓋では右クリックドラッグで視点を回転できます。' },
+      { head: 'プリセットと細かい調整', body: '「左耳元」「正面」「右耳元」「頭上」「背面」ボタンや、下部の音源設定（音量・方位・仰角・距離・空間の響き）で細かな調律ができます。' },
+    ],
+    note: 'ページを再読み込みすると、追加した音源や編集内容はリセットされます。',
+  },
+  space: {
+    title: '「再生空間」の使い方',
+    lead: '配置した音源や移動軌跡を、部屋・天蓋の座標空間の中で体験するモードです。',
+    steps: [
+      { head: '空間グリッドの見方', body: '正面が方位角 0°、水平面が仰角 0° です。音源アイコンは距離に応じて大きさが変わり、記録した軌跡に沿ってリアルタイムに動きます。' },
+      { head: '右下の鳥瞰図', body: '上が常に正面（0°）固定です。中央の白い点が自分の位置、青緑の扇形が現在の視野範囲、色付きの点が各音源の位置を表します。' },
+      { head: 'スマホの向き連動と視点リセット', body: '「センサー」を押して許可すると、スマートフォンの向きに合わせて視点と音の方向が連動します。「視点リセット」で今向いている方向を正面・水平（0°/0°）に戻せます。' },
+      { head: 'スワイプで見回す', body: 'PC やセンサー未許可・非対応の端末では、画面をドラッグ（スワイプ）して自由に空間を見回せます。左上で「空間の響き」も切り替えられます。' },
+    ],
+    note: 'AirPods などの頭部センサーは使わず、スマートフォン本体の向きセンサーのみを使用します。',
+  },
+  pro: {
+    title: '「Pro編集」の使い方（PC大画面向け）',
+    lead: '複数の音声トラックを時間軸に並べ、カット編集・キーフレーム・立体音響書き出しまで行える編集モードです。',
+    steps: [
+      { head: '2段重ねタイムライン', body: '各トラックは上段「音声波形クリップ」と下段「◆ 位置キー」の2段構成です。上段クリップを左右にドラッグして開始時刻を配置できます。' },
+      { head: 'カット編集（分割・トリミング）', body: 'ルーラーで再生ヘッドを合わせて「✂ 分割」（または C キー）で前後2つに分割できます。クリップの左右端をドラッグして先頭・末尾をトリミングすることもできます。' },
+      { head: '位置キーフレームの編集', body: '「◆ キー追加」または下段レーンのダブルクリックで位置キーを追加できます。◆ を左右ドラッグで時刻移動、選択して「キー削除」（または Delete / Backspace）で削除できます。' },
+      { head: '空間モニターと拡大縮小', body: '左上の空間モニターは「2D / 3D天蓋」（3Dは右ドラッグで視点回転）に対応し、下部の「最大半径」バーで円の広さを 50cm 〜 10m で変更できます。' },
+      { head: '立体音響 WAV 書き出し', body: '「WAV書き出し」を押すと、カット編集・複数トラック・移動軌跡・空間の響きをすべて反映したステレオ（バイノーラル）WAV ファイルを生成して保存できます（Space キーで再生/一時停止）。' },
+    ],
+    note: '編集したトラック構成や軌跡は「音源配置」「再生空間」タブともそのまま共有されます。',
+  },
+};
+
+function openHelp(tabKey = state.mode) {
+  const info = TAB_HELP_CONTENT[tabKey] || TAB_HELP_CONTENT.placement;
+  dom.helpTitle.textContent = info.title;
+  dom.helpLead.textContent = info.lead;
+  dom.helpNote.textContent = info.note;
+
+  dom.helpSteps.innerHTML = '';
+  for (const step of info.steps) {
+    const li = document.createElement('li');
+    const strong = document.createElement('strong');
+    strong.textContent = step.head;
+    li.append(strong, `：${step.body}`);
+    dom.helpSteps.appendChild(li);
+  }
+
   dom.helpModal.classList.remove('hidden');
 }
 
@@ -990,7 +1044,13 @@ function closeHelp() {
   dom.helpModal.classList.add('hidden');
 }
 
-dom.btnHelp.addEventListener('click', openHelp);
+document.querySelectorAll('.tab-help-btn').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openHelp(btn.dataset.helpTab || state.mode);
+  });
+});
+
 dom.btnCloseHelp.addEventListener('click', closeHelp);
 dom.btnOkHelp.addEventListener('click', closeHelp);
 dom.helpModal.addEventListener('click', (e) => {
