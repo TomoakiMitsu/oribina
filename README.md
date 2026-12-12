@@ -1,8 +1,8 @@
-# Luma — 立体音響ASMR編集・再生Webアプリ
+# Oribina — 立体音響ASMR編集・再生Webアプリ
 
 スマートフォン・PCのブラウザで音声ファイルを読み込み、仮想空間内（2D円 / 3D天蓋 / 再生空間 / Pro編集タイムライン）に配置してイヤホンで立体再生できる静的Webアプリです。
 
-- **公開URL**: https://tomoakimitsu.github.io/luma/
+- **公開URL**: https://tomoakimitsu.github.io/oribina/
 
 ## クレジット・権利表記
 

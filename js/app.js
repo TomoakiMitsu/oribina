@@ -1,17 +1,17 @@
 /**
  * app.js
- * Luma のメインコントローラー
+ * Oribina のメインコントローラー
  * - 音源配置モード / 再生空間モード切替（データ保持）
  * - 確実なファイル選択・複数ファイル順次デコード・進捗＆エラー表示・再試行復帰
  * - 再生・一時停止・シーク・先頭から再生・全体音量
  * - 毎フレームの立体音響位置更新＆Canvas描画ループ
  */
 
-import { SpatialAudioEngine } from './audio-engine.js?v=17';
-import { PlacementPadView } from './placement-view.js?v=17';
-import { SpaceView } from './space-view.js?v=17';
-import { ProTimelineView } from './pro-timeline.js?v=17';
-import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=17';
+import { SpatialAudioEngine } from './audio-engine.js?v=18';
+import { PlacementPadView } from './placement-view.js?v=18';
+import { SpaceView } from './space-view.js?v=18';
+import { ProTimelineView } from './pro-timeline.js?v=18';
+import { PRESET_POSITIONS, SHAPE_SYMBOLS, formatTime } from './trajectory.js?v=18';
 
 const engine = new SpatialAudioEngine();
 
@@ -921,7 +921,7 @@ dom.btnProExport.addEventListener('click', async () => {
     const a = document.createElement('a');
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     a.href = url;
-    a.download = `luma-spatial-${stamp}.wav`;
+    a.download = `oribina-spatial-${stamp}.wav`;
     document.body.appendChild(a);
     a.click();
     a.remove();
