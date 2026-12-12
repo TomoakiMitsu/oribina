@@ -108,7 +108,7 @@
 
             <!-- 空間配置パッド -->
             <div class="pad-stage">
-              <!-- 視聴モード / 記録モード 切替バー（デフォルト: 視聴） -->
+              <!-- 視聴/記録 ＆ 2D/3D 切替バー -->
               <div class="pad-mode-bar">
                 <div class="pad-mode-toggle" role="group" aria-label="パッド操作モード">
                   <button
@@ -129,9 +129,28 @@
                     <span>記録</span>
                   </button>
                 </div>
-                <span id="pad-hint" class="pad-hint">軌跡を保護して試聴</span>
-                <span id="rec-badge" class="rec-indicator hidden">記録中</span>
+
+                <div class="pad-mode-right">
+                  <span id="rec-badge" class="rec-indicator hidden">記録中</span>
+                  <div class="pad-mode-toggle" role="group" aria-label="パッド表示形式">
+                    <button
+                      id="btn-pad-2d"
+                      class="pad-mode-btn active"
+                      data-pad-view="2d"
+                      type="button"
+                      aria-pressed="true"
+                    >2D</button>
+                    <button
+                      id="btn-pad-3d"
+                      class="pad-mode-btn"
+                      data-pad-view="3d"
+                      type="button"
+                      aria-pressed="false"
+                    >3D天蓋</button>
+                  </div>
+                </div>
               </div>
+              <p id="pad-hint" class="pad-hint-line">視聴（2D）：方位・距離を試聴（軌跡は記録しません）</p>
 
               <div class="pad-canvas-wrap">
                 <canvas id="placement-canvas" class="pad-canvas" aria-label="音源配置用円形パッド"></canvas>

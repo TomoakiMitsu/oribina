@@ -17,6 +17,7 @@ const engine = new SpatialAudioEngine();
 const state = {
   mode: 'placement', // 'placement' | 'space'
   padMode: 'listen', // 'listen' (デフォルト: 視聴) | 'record' (記録)
+  padView: '2d', // '2d' (2D円) | '3d' (3D天蓋)
   selectedTrackId: null,
   isSeeking: false,
   isLoadingFiles: false,
@@ -47,6 +48,8 @@ const dom = {
   placementCanvas: document.getElementById('placement-canvas'),
   btnPadListen: document.getElementById('btn-pad-listen'),
   btnPadRecord: document.getElementById('btn-pad-record'),
+  btnPad2d: document.getElementById('btn-pad-2d'),
+  btnPad3d: document.getElementById('btn-pad-3d'),
   padHint: document.getElementById('pad-hint'),
   recBadge: document.getElementById('rec-badge'),
   readoutAzimuth: document.getElementById('readout-azimuth'),
@@ -164,7 +167,21 @@ function setMode(nextMode) {
 dom.tabPlacement.addEventListener('click', () => setMode('placement'));
 dom.tabSpace.addEventListener('click', () => setMode('space'));
 
-// ==================== 視聴 / 記録モード切替 ====================
+// ==================== 視聴 / 記録 ＆ 2D / 3D天蓋 切替 ====================
+function updatePadHint() {
+  const isRecord = state.padMode === 'record';
+  const is3D = state.padView === '3d';
+  if (isRecord) {
+    dom.padHint.textContent = is3D
+      ? '記録（3D天蓋）：再生中のスワイプで方位・仰角を記録'
+      : '記録（2D）：再生中のスワイプで方位・距離を記録';
+  } else {
+    dom.padHint.textContent = is3D
+      ? '視聴（3D天蓋）：方位・仰角を試聴（軌跡は記録しません）'
+      : '視聴（2D）：方位・距離を試聴（軌跡は記録しません）';
+  }
+}
+
 function setPadMode(nextPadMode) {
   state.padMode = nextPadMode === 'record' ? 'record' : 'listen';
   const isRecord = state.padMode === 'record';
@@ -173,14 +190,26 @@ function setPadMode(nextPadMode) {
   dom.btnPadListen.setAttribute('aria-pressed', String(!isRecord));
   dom.btnPadRecord.classList.toggle('active', isRecord);
   dom.btnPadRecord.setAttribute('aria-pressed', String(isRecord));
+  updatePadHint();
+}
 
-  dom.padHint.textContent = isRecord
-    ? '再生中のスワイプで軌跡を記録'
-    : '軌跡を保護して試聴';
+function setPadView(nextPadView) {
+  state.padView = nextPadView === '3d' ? '3d' : '2d';
+  const is3D = state.padView === '3d';
+
+  dom.btnPad2d.classList.toggle('active', !is3D);
+  dom.btnPad2d.setAttribute('aria-pressed', String(!is3D));
+  dom.btnPad3d.classList.toggle('active', is3D);
+  dom.btnPad3d.setAttribute('aria-pressed', String(is3D));
+
+  placementView.setViewMode(state.padView);
+  updatePadHint();
 }
 
 dom.btnPadListen.addEventListener('click', () => setPadMode('listen'));
 dom.btnPadRecord.addEventListener('click', () => setPadMode('record'));
+dom.btnPad2d.addEventListener('click', () => setPadView('2d'));
+dom.btnPad3d.addEventListener('click', () => setPadView('3d'));
 
 // ==================== 音声ファイル選択・読み込み ====================
 // ユーザータップ時点で AudioContext を生成・resume しておき、デコード時の suspend 状態を回避する

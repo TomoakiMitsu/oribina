@@ -1,8 +1,9 @@
 /**
  * placement-view.js
- * 音源配置モードの円形操作パッド（Canvas）
- * - 上＝正面(0°)、右＝+90°、左＝-90°、下＝背面(180°)、半径＝距離
- * - ドラッグで方位角・距離を操作、再生中は軌跡を時間対応で自動記録
+ * 音源配置モードの空間操作パッド（Canvas）
+ * - 2Dモード：真上から見た円形パッド（方位角＋距離を操作）
+ * - 3D天蓋モード：斜め上から見た半球ドーム（方位角＋仰角を立体的に操作、床面ドロップライン付き）
+ * - 視聴モード（デフォルト）では軌跡を保護、記録モード再生中のドラッグで軌跡を自動記録
  */
 
 import {
@@ -14,6 +15,10 @@ import {
   wrapAngle,
 } from './trajectory.js';
 
+const TILT_RAD = 34 * DEG_TO_RAD;
+const SIN_TILT = Math.sin(TILT_RAD);
+const COS_TILT = Math.cos(TILT_RAD);
+
 export class PlacementPadView {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -24,11 +29,13 @@ export class PlacementPadView {
     this.ctx = canvas.getContext('2d');
     this.callbacks = callbacks;
 
+    this.viewMode = '2d'; // '2d' | '3d'
+
     this.width = 300;
     this.height = 300;
     this.cx = 150;
     this.cy = 150;
-    this.radius = 120;
+    this.radius = 110;
 
     this.isDragging = false;
     this.isRecording = false;
@@ -46,6 +53,10 @@ export class PlacementPadView {
     this.resize();
   }
 
+  setViewMode(mode) {
+    this.viewMode = mode === '3d' ? '3d' : '2d';
+  }
+
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -61,12 +72,9 @@ export class PlacementPadView {
     this.radius = Math.min(this.width, this.height) * 0.36;
   }
 
-  /**
-   * 方位角・距離 → パッド上の (x, y)
-   */
+  // ==================== 2D 座標変換 ====================
   polarToCanvas(azimuthDeg, distance) {
     const normR = clamp((distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1);
-    // 中心付近がリスナーアイコンと重なりすぎないよう最小半径を少し確保
     const r = (0.08 + normR * 0.92) * this.radius;
     const rad = azimuthDeg * DEG_TO_RAD;
     return {
@@ -75,9 +83,6 @@ export class PlacementPadView {
     };
   }
 
-  /**
-   * パッド上の (x, y) → { azimuth, distance }
-   */
   canvasToPolar(x, y) {
     const dx = x - this.cx;
     const dy = y - this.cy;
@@ -90,6 +95,102 @@ export class PlacementPadView {
       azimuth: Math.round(azimuth * 10) / 10,
       distance: Math.round(distance * 100) / 100,
     };
+  }
+
+  // ==================== 3D 天蓋 座標変換 ====================
+  get3DGeometry() {
+    const scale = this.radius * 1.1;
+    const baseCy = this.cy + this.radius * 0.34;
+    return { cx: this.cx, baseCy, scale };
+  }
+
+  /**
+   * 球面座標 (azimuth, elevation, distance) → 3D天蓋上の2Dスクリーン座標
+   */
+  project3D(azimuthDeg, elevationDeg, distance) {
+    const { cx, baseCy, scale } = this.get3DGeometry();
+    const normR = 0.14 + clamp((distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0, 1) * 0.86;
+    const az = azimuthDeg * DEG_TO_RAD;
+    const el = elevationDeg * DEG_TO_RAD;
+
+    const cosEl = Math.cos(el);
+    const x = normR * cosEl * Math.sin(az);
+    const y = normR * Math.sin(el);
+    const z = -normR * cosEl * Math.cos(az); // 正面(-Z), 背面(+Z)
+
+    const sx = cx + x * scale;
+    const sy = baseCy + z * SIN_TILT * scale - y * COS_TILT * scale;
+    const depth = z * COS_TILT + y * SIN_TILT;
+    return { x: sx, y: sy, depth };
+  }
+
+  /**
+   * 3D天蓋上のポインタ位置 (px, py) に最も近い (azimuth, elevation) を現在距離の球面上で探索
+   * 前回の位置との連続性を考慮して、正面側と背面側の不要なジャンプを抑える
+   */
+  canvasToCanopy(px, py, currentPos) {
+    const dist = currentPos.distance;
+    const prevAz = currentPos.azimuth;
+    const prevEl = currentPos.elevation;
+
+    let bestAz = prevAz;
+    let bestEl = prevEl;
+    let bestScore = Infinity;
+
+    // 1. 粗探索（方位24分割 × 仰角-15°〜+90°）
+    for (let az = -180; az < 180; az += 15) {
+      for (let el = -15; el <= 90; el += 15) {
+        const p = this.project3D(az, el, dist);
+        const d2 = (p.x - px) ** 2 + (p.y - py) ** 2;
+        // 連続性ペナルティ（同じ画面位置に重なる奥/手前のうち近い方を自然に選ぶ）
+        const dAz = Math.abs(wrapAngle(az - prevAz));
+        const dEl = Math.abs(el - prevEl);
+        const contPenalty = (dAz * 0.12 + dEl * 0.12) ** 2;
+        const score = d2 + contPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestAz = az;
+          bestEl = el;
+        }
+      }
+    }
+
+    // 2. 局所精細探索（2段階リファインで滑らかに吸い付かせる）
+    let step = 5;
+    for (let pass = 0; pass < 2; pass++) {
+      const centerAz = bestAz;
+      const centerEl = bestEl;
+      for (let da = -step * 3; da <= step * 3; da += step) {
+        for (let de = -step * 3; de <= step * 3; de += step) {
+          const az = wrapAngle(centerAz + da);
+          const el = clamp(centerEl + de, -30, 90);
+          const p = this.project3D(az, el, dist);
+          const d2 = (p.x - px) ** 2 + (p.y - py) ** 2;
+          const dAz = Math.abs(wrapAngle(az - prevAz));
+          const dEl = Math.abs(el - prevEl);
+          const score = d2 + (dAz * 0.08 + dEl * 0.08) ** 2;
+          if (score < bestScore) {
+            bestScore = score;
+            bestAz = az;
+            bestEl = el;
+          }
+        }
+      }
+      step = 1;
+    }
+
+    return {
+      azimuth: Math.round(wrapAngle(bestAz) * 10) / 10,
+      elevation: Math.round(clamp(bestEl, -30, 90) * 10) / 10,
+    };
+  }
+
+  getTrackScreenPoint(track) {
+    const pos = track.currentPos;
+    if (this.viewMode === '3d') {
+      return this.project3D(pos.azimuth, pos.elevation, pos.distance);
+    }
+    return this.polarToCanvas(pos.azimuth, pos.distance);
   }
 
   getPointerCoords(e) {
@@ -112,7 +213,7 @@ export class PlacementPadView {
       if (tracks.length > 1) {
         for (const t of tracks) {
           if (selectedTrack && t.id === selectedTrack.id) continue;
-          const pt = this.polarToCanvas(t.currentPos.azimuth, t.currentPos.distance);
+          const pt = this.getTrackScreenPoint(t);
           if (Math.hypot(x - pt.x, y - pt.y) <= 22) {
             this.callbacks.onSelectTrack(t.id);
             return;
@@ -132,13 +233,11 @@ export class PlacementPadView {
       this.isRecording = padMode === 'record' && isPlaying;
       this.lastRecordTime = null;
 
-      // 記録モード時、または軌跡なしの基準位置変更時のみ Undo スナップショットを保存
       if (padMode === 'record' || !selectedTrack.trajectory.hasTrajectory()) {
         selectedTrack.trajectory.pushUndoSnapshot();
       }
 
-      const polar = this.canvasToPolar(x, y);
-      this.applyDragPosition(selectedTrack, polar);
+      this.applyDragFromCanvas(selectedTrack, x, y);
       this.callbacks.onDragStateChange(true, this.isRecording);
     });
 
@@ -149,8 +248,7 @@ export class PlacementPadView {
 
       e.preventDefault();
       const { x, y } = this.getPointerCoords(e);
-      const polar = this.canvasToPolar(x, y);
-      this.applyDragPosition(selectedTrack, polar);
+      this.applyDragFromCanvas(selectedTrack, x, y);
     });
 
     const endDrag = (e) => {
@@ -166,12 +264,23 @@ export class PlacementPadView {
     this.canvas.addEventListener('pointercancel', endDrag);
   }
 
-  applyDragPosition(track, polar) {
-    const newPos = {
-      azimuth: polar.azimuth,
-      elevation: track.currentPos.elevation,
-      distance: polar.distance,
-    };
+  applyDragFromCanvas(track, x, y) {
+    let newPos;
+    if (this.viewMode === '3d') {
+      const canopy = this.canvasToCanopy(x, y, track.currentPos);
+      newPos = {
+        azimuth: canopy.azimuth,
+        elevation: canopy.elevation,
+        distance: track.currentPos.distance,
+      };
+    } else {
+      const polar = this.canvasToPolar(x, y);
+      newPos = {
+        azimuth: polar.azimuth,
+        elevation: track.currentPos.elevation,
+        distance: polar.distance,
+      };
+    }
 
     const isPlaying = this.callbacks.isPlaying();
     const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
@@ -180,18 +289,15 @@ export class PlacementPadView {
     if (padMode === 'record') {
       if (isPlaying) {
         this.isRecording = true;
-        // ループで時刻が戻った場合は区間リセット
         if (this.lastRecordTime !== null && trackTime < this.lastRecordTime - 0.5) {
           this.lastRecordTime = null;
         }
         track.trajectory.recordRangePoint(this.lastRecordTime, trackTime, newPos);
         this.lastRecordTime = trackTime;
       } else {
-        // 記録モード停止中は現在シーク時刻のキーフレームを手動記録
         track.trajectory.upsertPoint(trackTime, newPos, 0.12);
       }
     } else {
-      // 視聴モード（デフォルト）：軌跡は上書きせず保護。軌跡がない場合のみ固定位置を動かす
       this.isRecording = false;
       if (!track.trajectory.hasTrajectory()) {
         track.trajectory.setBasePosition(newPos);
@@ -202,9 +308,21 @@ export class PlacementPadView {
   }
 
   /**
-   * 描画（毎フレーム）
+   * 毎フレーム描画
    */
   render(tracks, selectedTrackId, isPlaying, dt = 0.016) {
+    this.pulsePhase = (this.pulsePhase + dt * 2.2) % (Math.PI * 2);
+    this.ctx.clearRect(0, 0, this.width, this.height);
+
+    if (this.viewMode === '3d') {
+      this.render3DCanopy(tracks, selectedTrackId, isPlaying);
+    } else {
+      this.render2DPad(tracks, selectedTrackId, isPlaying);
+    }
+  }
+
+  // ==================== 2D 円形パッド描画 ====================
+  render2DPad(tracks, selectedTrackId, isPlaying) {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -212,15 +330,10 @@ export class PlacementPadView {
     const cy = this.cy;
     const R = this.radius;
 
-    this.pulsePhase = (this.pulsePhase + dt * 2.2) % (Math.PI * 2);
-
-    ctx.clearRect(0, 0, w, h);
-
     const dark = this.isDark;
     const ink = dark ? '255, 255, 255' : '20, 21, 24';
     const teal = dark ? '#3CA69B' : '#1E8A7E';
 
-    // 背景（ライト: 清潔な白盤面 / ダーク: ニュートラル暗黒盤面）
     const bgGrad = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, R * 1.06);
     if (dark) {
       bgGrad.addColorStop(0, '#181A1E');
@@ -236,7 +349,7 @@ export class PlacementPadView {
     ctx.arc(cx, cy, R * 1.04, 0, Math.PI * 2);
     ctx.fill();
 
-    // 外周のコンパス目盛り（15°ごと）
+    // 外周コンパス目盛り
     for (let deg = 0; deg < 360; deg += 15) {
       const rad = deg * DEG_TO_RAD;
       const isMajor = deg % 45 === 0;
@@ -249,7 +362,7 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 距離リング（0.5m, 1.0m, 1.5m, 2.0m＝最大円）
+    // 距離リング（0.5m, 1.0m, 1.5m, 2.0m）
     const distanceRings = [0.5, 1.0, 1.5, 2.0];
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -260,9 +373,7 @@ export class PlacementPadView {
       const r = cy - pt.y;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = d === 2.0
-        ? `rgba(${ink}, 0.2)`
-        : `rgba(${ink}, 0.08)`;
+      ctx.strokeStyle = d === 2.0 ? `rgba(${ink}, 0.2)` : `rgba(${ink}, 0.08)`;
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -270,21 +381,19 @@ export class PlacementPadView {
       ctx.fillText(`${d}m`, cx + 4, cy - r + 10);
     }
 
-    // 方位ガイド線（45°刻み）
+    // 方位ガイド線
     for (let deg = 0; deg < 360; deg += 45) {
       const rad = deg * DEG_TO_RAD;
       const isCardinal = deg % 90 === 0;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.sin(rad) * R, cy - Math.cos(rad) * R);
-      ctx.strokeStyle = isCardinal
-        ? `rgba(${ink}, 0.12)`
-        : `rgba(${ink}, 0.05)`;
+      ctx.strokeStyle = isCardinal ? `rgba(${ink}, 0.12)` : `rgba(${ink}, 0.05)`;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // 方位ラベル（左右がキャンバス端で見切れないよう安全マージン内に配置）
+    // 方位ラベル
     const labelOffset = R + 14;
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
     ctx.textBaseline = 'middle';
@@ -302,7 +411,7 @@ export class PlacementPadView {
     ctx.textAlign = 'right';
     ctx.fillText('左 -90°', Math.max(46, cx - R - 8), cy);
 
-    // 記録モード時の待機/記録リング
+    // 記録リング
     const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
     if (this.isRecording) {
       ctx.beginPath();
@@ -320,26 +429,21 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 中心リスナーアイコン（頭＋耳＋正面矢印）
     this.drawListenerIcon(ctx, cx, cy);
 
-    // 各トラックの軌跡を描画（非選択を薄く、選択中を濃く）
     for (const track of tracks) {
-      const isSelected = track.id === selectedTrackId;
-      this.drawTrajectoryPath(ctx, track, isSelected);
+      this.drawTrajectoryPath2D(ctx, track, track.id === selectedTrackId);
     }
 
-    // 各トラックの現在位置アイコンを描画（選択中を最前面に）
     const ordered = [...tracks].sort((a, b) =>
       a.id === selectedTrackId ? 1 : b.id === selectedTrackId ? -1 : 0
     );
 
     for (const track of ordered) {
-      const isSelected = track.id === selectedTrackId;
-      this.drawTrackNode(ctx, track, isSelected, isPlaying);
+      const pt = this.polarToCanvas(track.currentPos.azimuth, track.currentPos.distance);
+      this.drawTrackNode(ctx, track, pt, track.id === selectedTrackId, isPlaying);
     }
 
-    // 音源が空のときのガイドテキスト
     if (tracks.length === 0) {
       ctx.fillStyle = `rgba(${ink}, 0.48)`;
       ctx.font = '13px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
@@ -349,35 +453,212 @@ export class PlacementPadView {
     }
   }
 
+  // ==================== 3D 天蓋（ドーム）描画 ====================
+  render3DCanopy(tracks, selectedTrackId, isPlaying) {
+    const ctx = this.ctx;
+    const dark = this.isDark;
+    const ink = dark ? '255, 255, 255' : '20, 21, 24';
+    const teal = dark ? '#3CA69B' : '#1E8A7E';
+    const { cx, baseCy, scale } = this.get3DGeometry();
+
+    // 1. 底面（水平面 0°）の淡い塗り
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(cx, baseCy, scale, scale * SIN_TILT, 0, 0, Math.PI * 2);
+    ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(20, 21, 24, 0.03)';
+    ctx.fill();
+    ctx.restore();
+
+    // 2. 底面の距離リング（1.0m, 2.0m）
+    for (const d of [1.0, 2.0]) {
+      ctx.beginPath();
+      for (let az = -180; az <= 180; az += 5) {
+        const p = this.project3D(az, 0, d);
+        if (az === -180) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = d === 2.0 ? `rgba(${ink}, 0.24)` : `rgba(${ink}, 0.1)`;
+      ctx.lineWidth = d === 2.0 ? 1.2 : 0.9;
+      ctx.stroke();
+    }
+
+    // 3. 底面の方位十字線（正面-背面、左-右）
+    for (const [a1, a2] of [[0, 180], [-90, 90]]) {
+      const p1 = this.project3D(a1, 0, MAX_DISTANCE);
+      const p2 = this.project3D(a2, 0, MAX_DISTANCE);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.strokeStyle = a1 === 0
+        ? (dark ? 'rgba(60, 166, 155, 0.28)' : 'rgba(30, 138, 126, 0.28)')
+        : `rgba(${ink}, 0.12)`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 4. 天蓋ドームの緯線リング（仰角 +30°, +60°）
+    for (const el of [30, 60]) {
+      ctx.beginPath();
+      for (let az = -180; az <= 180; az += 6) {
+        const p = this.project3D(az, el, MAX_DISTANCE);
+        if (az === -180) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = `rgba(${ink}, ${el === 30 ? 0.14 : 0.1})`;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+
+    // 5. 天蓋ドームの経線アーチ（0°, ±45°, ±90°, ±135°, 180° を仰角 0°〜+90° へ結ぶ）
+    for (let az = -180; az < 180; az += 45) {
+      const isFront = az === 0;
+      const isCardinal = az % 90 === 0;
+      ctx.beginPath();
+      for (let el = 0; el <= 90; el += 5) {
+        const p = this.project3D(az, el, MAX_DISTANCE);
+        if (el === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      if (isFront) {
+        ctx.strokeStyle = dark ? 'rgba(60, 166, 155, 0.4)' : 'rgba(30, 138, 126, 0.42)';
+        ctx.lineWidth = 1.2;
+      } else if (isCardinal) {
+        ctx.strokeStyle = `rgba(${ink}, 0.16)`;
+        ctx.lineWidth = 1;
+      } else {
+        ctx.strokeStyle = `rgba(${ink}, 0.08)`;
+        ctx.lineWidth = 0.8;
+      }
+      ctx.stroke();
+    }
+
+    // 6. ドーム外郭アーチ（左右のシルエット輪郭＋記録モード時の赤枠）
+    const padMode = this.callbacks.getPadMode ? this.callbacks.getPadMode() : 'listen';
+    if (padMode === 'record' || this.isRecording) {
+      ctx.save();
+      ctx.beginPath();
+      for (let az = -180; az <= 180; az += 6) {
+        const p = this.project3D(az, 0, MAX_DISTANCE);
+        if (az === -180) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = this.isRecording
+        ? (dark ? 'rgba(217, 91, 102, 0.85)' : 'rgba(201, 65, 77, 0.85)')
+        : (dark ? 'rgba(217, 91, 102, 0.38)' : 'rgba(201, 65, 77, 0.42)');
+      ctx.lineWidth = this.isRecording ? 2 : 1.3;
+      if (this.isRecording) ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 7. 方位・天頂ラベル
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+
+    const pTop = this.project3D(0, 90, MAX_DISTANCE);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(${ink}, 0.52)`;
+    ctx.fillText('天頂 +90°', pTop.x, Math.max(12, pTop.y - 12));
+
+    const pFront = this.project3D(0, 0, MAX_DISTANCE);
+    ctx.fillStyle = teal;
+    ctx.fillText('正面 0°', pFront.x, pFront.y - 10);
+
+    const pBack = this.project3D(180, 0, MAX_DISTANCE);
+    ctx.fillStyle = `rgba(${ink}, 0.56)`;
+    ctx.fillText('背面 180°', pBack.x, Math.min(this.height - 10, pBack.y + 14));
+
+    const pRight = this.project3D(90, 0, MAX_DISTANCE);
+    ctx.textAlign = 'left';
+    ctx.fillText('右', Math.min(this.width - 18, pRight.x + 6), pRight.y);
+
+    const pLeft = this.project3D(-90, 0, MAX_DISTANCE);
+    ctx.textAlign = 'right';
+    ctx.fillText('左', Math.max(18, pLeft.x - 6), pLeft.y);
+
+    // 8. 中心リスナーアイコン（底面中心）
+    this.drawListenerIcon(ctx, cx, baseCy);
+
+    // 9. 3D軌跡を描画
+    for (const track of tracks) {
+      this.drawTrajectoryPath3D(ctx, track, track.id === selectedTrackId);
+    }
+
+    // 10. 各音源を奥から手前へソートして描画（床面ドロップライン付き）
+    const items = tracks.map((track) => {
+      const pos = track.currentPos;
+      const pt = this.project3D(pos.azimuth, pos.elevation, pos.distance);
+      const floorPt = this.project3D(pos.azimuth, 0, pos.distance);
+      return { track, pt, floorPt };
+    });
+    items.sort((a, b) => {
+      if (a.track.id === selectedTrackId) return 1;
+      if (b.track.id === selectedTrackId) return -1;
+      return a.pt.depth - b.pt.depth;
+    });
+
+    for (const { track, pt, floorPt } of items) {
+      const isSelected = track.id === selectedTrackId;
+
+      // 床面への垂直ドロップライン＆影ドット（高さが直感的に分かる）
+      if (Math.abs(track.currentPos.elevation) >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(floorPt.x, floorPt.y);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.strokeStyle = track.color;
+        ctx.globalAlpha = isSelected ? 0.55 : 0.28;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(floorPt.x, floorPt.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = track.color;
+        ctx.globalAlpha = isSelected ? 0.45 : 0.22;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      this.drawTrackNode(ctx, track, pt, isSelected, isPlaying);
+    }
+
+    if (tracks.length === 0) {
+      ctx.fillStyle = `rgba(${ink}, 0.48)`;
+      ctx.font = '13px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('音声ファイルを追加すると', cx, baseCy - 18);
+      ctx.fillText('天蓋上に音源が表示されます', cx, baseCy + 2);
+    }
+  }
+
   drawListenerIcon(ctx, cx, cy) {
     const dark = this.isDark;
-    // 正面方向の小三角
     ctx.fillStyle = dark ? '#3CA69B' : '#1E8A7E';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 17);
-    ctx.lineTo(cx - 4.5, cy - 10);
-    ctx.lineTo(cx + 4.5, cy - 10);
+    ctx.moveTo(cx, cy - 15);
+    ctx.lineTo(cx - 4, cy - 9);
+    ctx.lineTo(cx + 4, cy - 9);
     ctx.closePath();
     ctx.fill();
 
-    // 左右の耳
     ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.35)' : 'rgba(20, 21, 24, 0.32)';
     ctx.beginPath();
-    ctx.ellipse(cx - 10, cy, 2.2, 4.8, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 10, cy, 2.2, 4.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 9, cy, 2, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 9, cy, 2, 4.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 頭部円
     ctx.fillStyle = dark ? '#141619' : '#FFFFFF';
     ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.55)' : 'rgba(20, 21, 24, 0.55)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
-  drawTrajectoryPath(ctx, track, isSelected) {
+  drawTrajectoryPath2D(ctx, track, isSelected) {
     const pts = track.trajectory.points;
     if (pts.length < 2) return;
 
@@ -386,7 +667,6 @@ export class PlacementPadView {
     const first = this.polarToCanvas(pts[0].azimuth, pts[0].distance);
     ctx.moveTo(first.x, first.y);
 
-    // 補間点も細かくサンプリングして滑らかな曲線（特に背面またぎ）を描く
     const duration = pts[pts.length - 1].time - pts[0].time;
     const samples = Math.min(180, Math.max(pts.length * 2, 48));
     if (duration > 0) {
@@ -405,32 +685,53 @@ export class PlacementPadView {
 
     ctx.strokeStyle = track.color;
     ctx.globalAlpha = isSelected ? 0.65 : 0.22;
-    ctx.lineWidth = isSelected ? 2.5 : 1.5;
+    ctx.lineWidth = isSelected ? 2.4 : 1.4;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.stroke();
-
-    // 選択中はキーフレームの節を小さな点で表示
-    if (isSelected && pts.length <= 60) {
-      ctx.fillStyle = track.color;
-      ctx.globalAlpha = 0.7;
-      for (const p of pts) {
-        const pt = this.polarToCanvas(p.azimuth, p.distance);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
     ctx.restore();
   }
 
-  drawTrackNode(ctx, track, isSelected, isPlaying) {
+  drawTrajectoryPath3D(ctx, track, isSelected) {
+    const pts = track.trajectory.points;
+    if (pts.length < 2) return;
+
+    ctx.save();
+    ctx.beginPath();
+    const first = this.project3D(pts[0].azimuth, pts[0].elevation, pts[0].distance);
+    ctx.moveTo(first.x, first.y);
+
+    const duration = pts[pts.length - 1].time - pts[0].time;
+    const samples = Math.min(160, Math.max(pts.length * 2, 48));
+    if (duration > 0) {
+      for (let i = 1; i <= samples; i++) {
+        const t = pts[0].time + (duration * i) / samples;
+        const pos = track.trajectory.getPositionAt(t);
+        const p = this.project3D(pos.azimuth, pos.elevation, pos.distance);
+        ctx.lineTo(p.x, p.y);
+      }
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        const p = this.project3D(pts[i].azimuth, pts[i].elevation, pts[i].distance);
+        ctx.lineTo(p.x, p.y);
+      }
+    }
+
+    ctx.strokeStyle = track.color;
+    ctx.globalAlpha = isSelected ? 0.7 : 0.25;
+    ctx.lineWidth = isSelected ? 2.4 : 1.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawTrackNode(ctx, track, pt, isSelected, isPlaying) {
     const pos = track.currentPos;
-    const pt = this.polarToCanvas(pos.azimuth, pos.distance);
+    const dark = this.isDark;
 
     ctx.save();
 
-    // 再生中の波紋アニメーション
     if (isPlaying && !track.muted) {
       const wave = (Math.sin(this.pulsePhase) + 1) * 0.5;
       const pulseR = (isSelected ? 16 : 12) + wave * 12;
@@ -442,7 +743,6 @@ export class PlacementPadView {
       ctx.stroke();
     }
 
-    // 選択中ハロー
     if (isSelected) {
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 17, 0, Math.PI * 2);
@@ -451,8 +751,6 @@ export class PlacementPadView {
       ctx.fill();
     }
 
-    // 本体ドット
-    const dark = this.isDark;
     ctx.globalAlpha = track.muted ? 0.4 : 1.0;
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, isSelected ? 11 : 8, 0, Math.PI * 2);
@@ -464,8 +762,8 @@ export class PlacementPadView {
     ctx.lineWidth = isSelected ? 2.4 : 1.5;
     ctx.stroke();
 
-    // 仰角インジケーター（上/下の小さな三角）
-    if (Math.abs(pos.elevation) >= 10) {
+    // 2Dモードのみ上下仰角インジケーター表示（3Dでは高さ自体で表現）
+    if (this.viewMode === '2d' && Math.abs(pos.elevation) >= 10) {
       const up = pos.elevation > 0;
       const offsetY = up ? -16 : 16;
       ctx.fillStyle = dark ? '#EDEDEF' : '#141518';
@@ -483,7 +781,6 @@ export class PlacementPadView {
       ctx.fill();
     }
 
-    // 音源名ラベル
     const shortName = track.name.length > 10 ? `${track.name.slice(0, 9)}…` : track.name;
     ctx.font = isSelected
       ? '600 11px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif'
