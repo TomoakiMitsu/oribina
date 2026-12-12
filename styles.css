@@ -893,42 +893,6 @@ label:focus-visible {
   color: var(--text-3);
 }
 
-/* ささやき声変換コントロール */
-.whisper-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.whisper-header .field-label {
-  margin-bottom: 1px;
-}
-
-.whisper-sub {
-  display: block;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.whisper-amount-wrap {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-}
-
-.mini-pill.whisper {
-  background: var(--teal-dim);
-  color: var(--teal);
-}
-
-.help-credit {
-  margin: 0 0 14px;
-  font-size: 11px;
-  color: var(--text-3);
-  line-height: 1.5;
-}
-
 /* 空間の響きセグメント */
 .room-preset-bar {
   display: grid;

@@ -69,11 +69,6 @@ const dom = {
   valElevation: document.getElementById('val-elevation'),
   sliderDistance: document.getElementById('slider-distance'),
   valDistance: document.getElementById('val-distance'),
-  btnTrackWhisper: document.getElementById('btn-track-whisper'),
-  whisperStatus: document.getElementById('whisper-status'),
-  whisperAmountWrap: document.getElementById('whisper-amount-wrap'),
-  sliderWhisperAmount: document.getElementById('slider-whisper-amount'),
-  valWhisperAmount: document.getElementById('val-whisper-amount'),
 
   spaceCanvas: document.getElementById('space-canvas'),
   spaceYaw: document.getElementById('space-yaw'),
@@ -321,12 +316,6 @@ function renderTrackList() {
 
     const badges = document.createElement('div');
     badges.className = 'track-badges';
-    if (track.whisperEnabled) {
-      const p = document.createElement('span');
-      p.className = 'mini-pill whisper';
-      p.textContent = track.whisperProcessing ? '変換中' : 'ささやき';
-      badges.appendChild(p);
-    }
     if (track.trajectory.hasTrajectory()) {
       const p = document.createElement('span');
       p.className = 'mini-pill traj';
@@ -415,42 +404,8 @@ function refreshEditorPanel() {
   dom.btnTrackMute.setAttribute('aria-pressed', String(track.muted));
   dom.btnTrackMute.textContent = track.muted ? '消音中' : '消音';
 
-  refreshWhisperUI(track);
-
   syncPositionInputs(track.currentPos);
   updateTrajectoryControls();
-}
-
-function refreshWhisperUI(track) {
-  if (!track) {
-    dom.btnTrackWhisper.textContent = 'OFF';
-    dom.btnTrackWhisper.classList.remove('btn-toggle', 'active');
-    dom.btnTrackWhisper.setAttribute('aria-pressed', 'false');
-    dom.whisperStatus.textContent = '元の声のまま再生';
-    dom.whisperAmountWrap.classList.add('hidden');
-    return;
-  }
-
-  dom.sliderWhisperAmount.value = String(track.whisperAmount);
-  dom.valWhisperAmount.textContent = `${track.whisperAmount}%`;
-
-  if (track.whisperProcessing) {
-    dom.btnTrackWhisper.classList.add('btn-toggle', 'active');
-    dom.btnTrackWhisper.setAttribute('aria-pressed', 'true');
-    dom.whisperAmountWrap.classList.remove('hidden');
-  } else if (track.whisperEnabled) {
-    dom.btnTrackWhisper.textContent = 'ON';
-    dom.btnTrackWhisper.classList.add('btn-toggle', 'active');
-    dom.btnTrackWhisper.setAttribute('aria-pressed', 'true');
-    dom.whisperStatus.textContent = `ささやき声に変換済み（${track.whisperAmount}%）`;
-    dom.whisperAmountWrap.classList.remove('hidden');
-  } else {
-    dom.btnTrackWhisper.textContent = 'OFF';
-    dom.btnTrackWhisper.classList.remove('btn-toggle', 'active');
-    dom.btnTrackWhisper.setAttribute('aria-pressed', 'false');
-    dom.whisperStatus.textContent = '元の声のまま再生';
-    dom.whisperAmountWrap.classList.add('hidden');
-  }
 }
 
 function refreshTransportUI() {
@@ -599,52 +554,6 @@ dom.btnTrackDelete.addEventListener('click', () => {
   engine.removeTrack(track.id);
   state.selectedTrackId = engine.tracks.length > 0 ? engine.tracks[0].id : null;
   refreshAllUI();
-});
-
-// ささやき声変換（ON/OFF・ささやき度変更）
-async function triggerWhisperConversion(track, enabled, amount) {
-  if (!track) return;
-  if (enabled) {
-    dom.btnTrackWhisper.textContent = '変換中…';
-    dom.whisperStatus.textContent = '変換中 0%';
-  }
-  renderTrackList();
-  try {
-    await engine.setTrackWhisper(track, enabled, amount, (progress) => {
-      if (getSelectedTrack()?.id === track.id && track.whisperProcessing) {
-        const pct = Math.round(progress * 100);
-        dom.btnTrackWhisper.textContent = `${pct}%`;
-        dom.whisperStatus.textContent = `変換中 ${pct}%`;
-      }
-    });
-  } catch (_) {
-    if (getSelectedTrack()?.id === track.id) {
-      dom.whisperStatus.textContent = '変換に失敗しました';
-    }
-  }
-  refreshAllUI();
-}
-
-dom.btnTrackWhisper.addEventListener('click', () => {
-  const track = getSelectedTrack();
-  if (!track) return;
-  const nextEnabled = !track.whisperEnabled;
-  triggerWhisperConversion(track, nextEnabled, track.whisperAmount);
-});
-
-dom.sliderWhisperAmount.addEventListener('input', () => {
-  const pct = parseInt(dom.sliderWhisperAmount.value, 10);
-  dom.valWhisperAmount.textContent = `${pct}%`;
-});
-
-dom.sliderWhisperAmount.addEventListener('change', () => {
-  const track = getSelectedTrack();
-  if (!track) return;
-  const pct = parseInt(dom.sliderWhisperAmount.value, 10);
-  track.whisperAmount = pct;
-  if (track.whisperEnabled) {
-    triggerWhisperConversion(track, true, pct);
-  }
 });
 
 // 軌跡の取り消し・消去

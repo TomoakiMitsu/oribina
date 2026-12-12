@@ -222,23 +222,6 @@
             </div>
 
             <div class="fader-row">
-              <div class="whisper-header">
-                <div>
-                  <span class="field-label">ささやき声変換（LPC）</span>
-                  <span id="whisper-status" class="whisper-sub">元の声のまま再生</span>
-                </div>
-                <button id="btn-track-whisper" class="btn btn-sm btn-ghost" type="button" aria-pressed="false">OFF</button>
-              </div>
-              <div id="whisper-amount-wrap" class="whisper-amount-wrap hidden">
-                <div class="fader-meta">
-                  <label class="field-label" for="slider-whisper-amount">ささやき度（高いほど息のみ）</label>
-                  <span id="val-whisper-amount" class="fader-val">100%</span>
-                </div>
-                <input id="slider-whisper-amount" class="range-input" type="range" min="50" max="100" step="5" value="100">
-              </div>
-            </div>
-
-            <div class="fader-row">
               <div class="fader-meta">
                 <label class="field-label">空間の響き</label>
               </div>
@@ -373,7 +356,6 @@
           <li><strong>再生空間モード</strong>：半球グリッドと右下の鳥瞰図で音源の動きを確認できます。「センサー」で端末の向きに連動し、「視点リセット」で正面を合わせられます。</li>
         </ol>
         <p class="help-note">ページを再読み込みすると、読み込んだ音源と編集内容はリセットされます。</p>
-        <p class="help-credit">ささやき声変換は LPC ボコーダ（toWhisper, Copyright (c) 2017 &lt;zeta&gt;, BSD 2-Clause License）の手法を参考に実装しています。</p>
       </div>
       <div class="modal-footer">
         <button id="btn-ok-help" class="btn btn-solid" type="button">閉じる</button>
