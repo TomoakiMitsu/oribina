@@ -16,6 +16,7 @@ import {
   DEG_TO_RAD,
   clamp,
 } from './trajectory.js';
+import { createWhisperBuffer } from './whisper.js';
 
 let trackIdCounter = 1;
 
@@ -381,6 +382,13 @@ export class SpatialAudioEngine {
       name: baseName,
       fileName: file.name,
       duration: audioBuffer.duration,
+      originalBuffer: audioBuffer,
+      whisperBuffer: null,
+      whisperRenderedAmount: null,
+      whisperEnabled: false,
+      whisperAmount: 100,
+      whisperProcessing: false,
+      whisperAbort: null,
       audioBuffer,
       volume: 1.0,
       muted: false,
@@ -477,6 +485,10 @@ export class SpatialAudioEngine {
     if (idx === -1) return false;
     const [track] = this.tracks.splice(idx, 1);
 
+    if (track.whisperAbort) {
+      track.whisperAbort.abort();
+      track.whisperAbort = null;
+    }
     this.stopTrackSource(track);
     try {
       track.gainNode?.disconnect();
@@ -493,6 +505,8 @@ export class SpatialAudioEngine {
     track.elevationFilter = null;
     track.pannerNode = null;
     track.reverbSendGain = null;
+    track.originalBuffer = null;
+    track.whisperBuffer = null;
     track.audioBuffer = null;
 
     if (this.tracks.length === 0) {
@@ -505,6 +519,10 @@ export class SpatialAudioEngine {
   dispose() {
     this.pause();
     for (const track of this.tracks) {
+      if (track.whisperAbort) {
+        track.whisperAbort.abort();
+        track.whisperAbort = null;
+      }
       this.stopTrackSource(track);
       try {
         track.gainNode?.disconnect();
@@ -514,6 +532,8 @@ export class SpatialAudioEngine {
         track.pannerNode?.disconnect();
         track.reverbSendGain?.disconnect();
       } catch (_) {}
+      track.originalBuffer = null;
+      track.whisperBuffer = null;
       track.audioBuffer = null;
     }
     this.tracks = [];
@@ -647,6 +667,85 @@ export class SpatialAudioEngine {
       track.sourceNode.loop = track.loop;
     } else if (this.isPlaying && track.loop) {
       this.startTrackSource(track, this.getCurrentTime());
+    }
+  }
+
+  /**
+   * 音源のささやき声変換（ON/OFF・ささやき度）を非破壊で切り替える
+   * 元の AudioBuffer を保持し、必要時のみ LPC 合成を実行する
+   */
+  async setTrackWhisper(track, enabled, amount = track.whisperAmount, onProgress = null) {
+    if (!track || !track.originalBuffer) return false;
+
+    const nextAmount = clamp(Math.round(amount), 50, 100);
+    track.whisperAmount = nextAmount;
+
+    // 進行中の変換があればキャンセル
+    if (track.whisperAbort) {
+      track.whisperAbort.abort();
+      track.whisperAbort = null;
+      track.whisperProcessing = false;
+    }
+
+    if (!enabled) {
+      track.whisperEnabled = false;
+      track.audioBuffer = track.originalBuffer;
+      if (this.isPlaying) {
+        this.startTrackSource(track, this.getCurrentTime());
+      }
+      return true;
+    }
+
+    // 同じささやき度で変換済みキャッシュがあれば即時適用
+    if (track.whisperBuffer && track.whisperRenderedAmount === nextAmount) {
+      track.whisperEnabled = true;
+      track.audioBuffer = track.whisperBuffer;
+      if (this.isPlaying) {
+        this.startTrackSource(track, this.getCurrentTime());
+      }
+      return true;
+    }
+
+    const ctx = this.ensureContext();
+    const controller = new AbortController();
+    track.whisperAbort = controller;
+    track.whisperProcessing = true;
+    track.whisperEnabled = true;
+
+    try {
+      const converted = await createWhisperBuffer(
+        ctx,
+        track.originalBuffer,
+        { whisperAmount: nextAmount },
+        onProgress,
+        controller.signal
+      );
+
+      // 削除やキャンセルが起きていないか確認
+      if (controller.signal.aborted || !this.tracks.includes(track)) {
+        return false;
+      }
+
+      track.whisperBuffer = converted;
+      track.whisperRenderedAmount = nextAmount;
+      track.audioBuffer = converted;
+
+      if (this.isPlaying) {
+        this.startTrackSource(track, this.getCurrentTime());
+      }
+      return true;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return false;
+      }
+      track.whisperEnabled = false;
+      track.audioBuffer = track.originalBuffer;
+      throw err;
+    } finally {
+      if (track.whisperAbort === controller) {
+        track.whisperAbort = null;
+        track.whisperProcessing = false;
+      }
     }
   }
 
